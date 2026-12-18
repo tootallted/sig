@@ -89,9 +89,21 @@
   .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
   .seg button { border: 0; border-radius: 0; }
   .seg button[aria-pressed="true"] { background: var(--total); color: #fff; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; cursor: pointer; user-select: none; }
-  .chip input { margin: 0; accent-color: var(--total); }
+  .ms { position: relative; }
+  .ms-btn { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 200px; max-width: 320px; padding: 5px 8px; text-align: left; }
+  .ms-btn span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ms-caret { color: var(--text-secondary); font-size: 11px; }
+  .ms-panel { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; width: 260px; background: var(--surface-1); border: 1px solid var(--border);
+    border-radius: 8px; box-shadow: 0 10px 28px rgba(0,0,0,.18); padding: 8px; }
+  .ms-panel input[type=search] { width: 100%; font: inherit; color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; }
+  .ms-actions { display: flex; gap: 6px; margin: 6px 0; }
+  .ms-actions button { flex: 1; padding: 3px 6px; font-size: 13px; }
+  .ms-list { max-height: 260px; overflow: auto; }
+  .ms-list label { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border-radius: 5px; cursor: pointer; }
+  .ms-list label:hover { background: var(--surface-2); }
+  .ms-list input { margin: 0; accent-color: var(--total); }
+  .ms-list .count { margin-left: auto; color: var(--text-secondary); font-size: 12px; }
+  .ms-empty { color: var(--text-secondary); padding: 6px; }
   .arrow-sep { color: var(--text-secondary); padding-bottom: 6px; }
 
   .banner { margin-top: 12px; padding: 10px 14px; border-radius: 8px; border: 1px solid #e0b400; background: rgba(251,179,21,.12); display: none; }
@@ -176,8 +188,15 @@
       <select id="status"></select>
     </div>
     <div class="field">
-      <span class="lbl">BU <a href="#" id="buAll" class="muted" style="text-transform:none;font-weight:400">all</a> · <a href="#" id="buNone" class="muted" style="text-transform:none;font-weight:400">none</a></span>
-      <div class="chips" id="buChips"></div>
+      <label for="buBtn">BU</label>
+      <div class="ms" id="buMs">
+        <button type="button" id="buBtn" class="ms-btn" aria-haspopup="listbox" aria-expanded="false"><span id="buBtnText">All BUs</span><span class="ms-caret">▾</span></button>
+        <div class="ms-panel" id="buPanel" hidden>
+          <input type="search" id="buSearch" placeholder="Search BUs…" autocomplete="off">
+          <div class="ms-actions"><button type="button" id="buAll">Select all</button><button type="button" id="buNone">Clear</button></div>
+          <div class="ms-list" id="buList" role="listbox" aria-multiselectable="true"></div>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -242,57 +261,11 @@
 (() => {
   // ---------- config ----------
   const qs = new URLSearchParams(location.search);
-  const SHEET_ID = qs.get("sheet") || "14zyYnvsKY8EMyvWDESVXXQEGcqAGItVM1hDS1HQA_8E";
+  const SHEET_ID = qs.get("sheet") || "1-gvnHfAGPvcsAm3BITYs_zkXR2Bdarz-woSbiTB6Pqs";
   const GID = qs.get("gid") || "0";
   const REFRESH_MS = 60000;
   document.getElementById("srcLink").href = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit#gid=${GID}`;
 
-  // Copy of the sample sheet, used only when the live sheet can't be reached.
-  const SAMPLE = `BU,ClaimID,Status,balance,snapshot
-a,1,Accepted,100,1
-a,2,Accepted,100,1
-a,3,Accepted,50,1
-a,4,Accepted,50,1
-a,5,Accepted,100,1
-b,6,Accepted,100,1
-b,7,Accepted,50,1
-b,8,Accepted,50,1
-b,9,Accepted,100,1
-b,10,Accepted,100,1
-b,11,Accepted,50,1
-c,12,Accepted,50,1
-c,13,Accepted,100,1
-c,14,Accepted,100,1
-c,15,Accepted,50,1
-c,16,Accepted,50,1
-c,17,Accepted,50,1
-a,1,Paid,0,2
-a,2,Paid,0,2
-a,3,Paid,0,2
-a,4,Paid,0,2
-a,5,Accepted,100,2
-b,6,Accepted,100,2
-b,7,Paid,0,2
-b,8,Paid,0,2
-b,9,Accepted,100,2
-b,10,Accepted,100,2
-b,11,Accepted,50,2
-c,12,Paid,0,2
-c,13,Paid,0,2
-c,14,Paid,0,2
-c,15,Paid,0,2
-c,16,Paid,0,2
-c,17,Accepted,50,2
-a,18,Accepted,100,2
-a,19,Accepted,75,2
-a,20,Accepted,50,2
-b,21,Accepted,100,2
-b,22,Accepted,75,2
-b,23,Accepted,50,2
-c,24,Accepted,100,2
-c,25,Accepted,75,2
-c,26,Accepted,50,2
-c,27,Accepted,50,2`;
 
   // ---------- state ----------
   const state = { rows: [], snaps: [], statuses: [], bus: [],
@@ -364,23 +337,22 @@ c,27,Accepted,50,2`;
     try { text = await fetchSheet(); }
     catch (e) { err = e; live = false; }
     if (!live) {
-      if (state.rows.length && !initial) { setLive(false, "Refresh failed · showing last data"); return; }
-      text = SAMPLE;
+      if (state.rows.length) { setLive(false, "Refresh failed · showing data from " + state.loadedAt); return; }
+      showBanner(`<b>Couldn't load the Google Sheet</b> (${escapeHtml(err.message)}). Check that it is shared as <b>Anyone with the link · Viewer</b>, then press Refresh.`);
+      setLive(false, "Not connected");
+      return;
     }
     let recs;
     try { recs = toRecords(parseCSV(text)); }
     catch (e) { showBanner("Could not read the sheet: " + e.message); setLive(false, "Error"); return; }
 
-    const banner = $("banner");
-    if (!live) {
-      showBanner(`<b>Showing the built-in sample data.</b> The live Google Sheet couldn't be loaded (${escapeHtml(err.message)}).
-        To go live, open the sheet → <b>Share</b> → General access: <b>Anyone with the link · Viewer</b>, then press Refresh.`);
-    } else banner.classList.remove("show");
+    $("banner").classList.remove("show");
+    state.loadedAt = new Date().toLocaleTimeString();
 
     const sig = text.length + ":" + hash(text);
     const changed = sig !== state.sig;
     state.sig = sig;
-    setLive(live, live ? "Live · updated " + new Date().toLocaleTimeString() : "Sample data");
+    setLive(true, "Live · updated " + state.loadedAt);
     if (changed || initial) ingest(recs);
   }
 
@@ -404,6 +376,7 @@ c,27,Accepted,50,2`;
   function ingest(recs) {
     state.rows = recs;
     state.snaps = sortSnaps([...new Set(recs.map(r => r.snap))]);
+    const hadAll = state.buSel && state.bus.length && state.buSel.size === state.bus.length;
     state.bus = [...new Set(recs.map(r => r.bu))].sort((x, y) => x.localeCompare(y, undefined, { numeric: true }));
     const stCount = {};
     recs.forEach(r => stCount[r.status] = (stCount[r.status] || 0) + 1);
@@ -412,11 +385,14 @@ c,27,Accepted,50,2`;
     const n = state.snaps.length;
     if (!state.snaps.includes(state.a)) state.a = state.snaps[Math.max(0, n - 2)];
     if (!state.snaps.includes(state.b)) state.b = state.snaps[n - 1];
-    if (!state.statuses.includes(state.status)) state.status = state.statuses[0];
+    if (!state.statuses.includes(state.status)) {
+      const inA = {}; recs.forEach(r => { if (r.snap === state.a) inA[r.status] = (inA[r.status] || 0) + 1; });
+      state.status = Object.keys(inA).sort((x, y) => inA[y] - inA[x])[0] || state.statuses[0];
+    }
     if (!state.buSel) state.buSel = new Set(state.bus);
     else {
       // keep the user's selection; auto-include BUs that just appeared if all were selected
-      state.buSel = new Set([...state.buSel].filter(b => state.bus.includes(b)));
+      state.buSel = hadAll ? new Set(state.bus) : new Set([...state.buSel].filter(b => state.bus.includes(b)));
     }
     buildControls();
     render();
@@ -427,8 +403,7 @@ c,27,Accepted,50,2`;
     opts($("snapA"), state.snaps, state.a);
     opts($("snapB"), state.snaps, state.b);
     opts($("status"), state.statuses, state.status);
-    $("buChips").innerHTML = state.bus.map(b =>
-      `<label class="chip"><input type="checkbox" value="${escapeHtml(b)}"${state.buSel.has(b) ? " checked" : ""}>${escapeHtml(b)}</label>`).join("");
+    renderBuList();
   }
 
   // ---------- comparison ----------
@@ -710,9 +685,38 @@ c,27,Accepted,50,2`;
   $("snapA").addEventListener("change", e => { state.a = e.target.value; render(); });
   $("snapB").addEventListener("change", e => { state.b = e.target.value; render(); });
   $("status").addEventListener("change", e => { state.status = e.target.value; state.cat = "all"; render(); });
-  $("buChips").addEventListener("change", e => { if (e.target.checked) state.buSel.add(e.target.value); else state.buSel.delete(e.target.value); render(); });
-  $("buAll").addEventListener("click", e => { e.preventDefault(); state.buSel = new Set(state.bus); buildControls(); render(); });
-  $("buNone").addEventListener("click", e => { e.preventDefault(); state.buSel = new Set(); buildControls(); render(); });
+  // BU multi-select dropdown
+  function buLabel() {
+    const n = state.buSel.size, t = state.bus.length;
+    if (n === t) return `All BUs (${t})`;
+    if (n === 0) return "No BU selected";
+    if (n <= 3) return [...state.buSel].sort((x, y) => x.localeCompare(y, undefined, { numeric: true })).join(", ");
+    return `${n} of ${t} BUs`;
+  }
+  function renderBuList() {
+    const q = $("buSearch").value.trim().toLowerCase();
+    const counts = {};
+    state.rows.forEach(r => { if (r.snap === state.a && r.status === state.status) counts[r.bu] = (counts[r.bu] || 0) + 1; });
+    const list = state.bus.filter(b => b.toLowerCase().includes(q));
+    $("buList").innerHTML = list.length ? list.map(b => `<label><input type="checkbox" value="${escapeHtml(b)}"${state.buSel.has(b) ? " checked" : ""}>${escapeHtml(b)}<span class="count" title="Claims in start set">${counts[b] || 0}</span></label>`).join("")
+      : `<div class="ms-empty">No matching BU</div>`;
+    $("buBtnText").textContent = buLabel();
+  }
+  function openBu(open) {
+    $("buPanel").hidden = !open; $("buBtn").setAttribute("aria-expanded", open);
+    if (open) { $("buSearch").value = ""; renderBuList(); $("buSearch").focus(); }
+  }
+  $("buBtn").addEventListener("click", () => openBu($("buPanel").hidden));
+  $("buSearch").addEventListener("input", renderBuList);
+  $("buList").addEventListener("change", e => { if (e.target.checked) state.buSel.add(e.target.value); else state.buSel.delete(e.target.value); $("buBtnText").textContent = buLabel(); render(); });
+  $("buAll").addEventListener("click", () => {
+    const q = $("buSearch").value.trim().toLowerCase();
+    state.bus.filter(b => b.toLowerCase().includes(q)).forEach(b => state.buSel.add(b)); renderBuList(); render(); });
+  $("buNone").addEventListener("click", () => {
+    const q = $("buSearch").value.trim().toLowerCase();
+    state.bus.filter(b => b.toLowerCase().includes(q)).forEach(b => state.buSel.delete(b)); renderBuList(); render(); });
+  document.addEventListener("click", e => { if (!$("buMs").contains(e.target)) openBu(false); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("buPanel").hidden) { openBu(false); $("buBtn").focus(); } });
   $("catFilter").addEventListener("change", e => { state.cat = e.target.value; render(); });
   $("refreshBtn").addEventListener("click", () => load(false));
   $("csvBtn").addEventListener("click", () => {
