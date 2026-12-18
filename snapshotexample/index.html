@@ -97,6 +97,8 @@
   .banner { margin-top: 12px; padding: 10px 14px; border-radius: 8px; border: 1px solid #e0b400; background: rgba(251,179,21,.12); display: none; }
   .banner.show { display: block; }
 
+  #hero .hero + .hero { margin-top: 12px; }
+  .tick .sepdot { color: #667; margin: 0 10px; }
   .hero { display: grid; grid-template-columns: 2fr repeat(4, 1fr); gap: 12px; margin-top: 16px; }
   @media (max-width: 1000px) { .hero { grid-template-columns: repeat(2, 1fr); } }
   .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
@@ -116,12 +118,12 @@
   .panel .hint { color: var(--text-secondary); font-size: 13px; margin: 0 0 10px; }
   .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--text-secondary); margin-bottom: 6px; }
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
-  #wf { width: 100%; height: 380px; display: block; }
-  #wf .bar { cursor: pointer; }
-  #wf .bar:hover rect, #wf .bar.sel rect { stroke: var(--text-primary); stroke-width: 1.5; }
-  #wf text { fill: var(--text-primary); font-size: 12px; font-variant-numeric: tabular-nums; }
-  #wf text.axis { fill: var(--text-secondary); font-size: 11px; }
-  #wf text.cat { fill: var(--text-secondary); font-size: 12px; }
+  .wf { width: 100%; height: 340px; display: block; }
+  .wf .bar { cursor: pointer; }
+  .wf .bar:hover rect, .wf .bar.sel rect { stroke: var(--text-primary); stroke-width: 1.5; }
+  .wf text { fill: var(--text-primary); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .wf text.axis { fill: var(--text-secondary); font-size: 11px; }
+  .wf text.cat { fill: var(--text-secondary); font-size: 12px; }
   .tip { position: fixed; pointer-events: none; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border);
     border-radius: 8px; padding: 8px 10px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.15); display: none; z-index: 10; font-variant-numeric: tabular-nums; }
   .tip b { display: block; margin-bottom: 2px; }
@@ -174,13 +176,6 @@
       <select id="status"></select>
     </div>
     <div class="field">
-      <span class="lbl">Measure</span>
-      <div class="seg" role="group" aria-label="Measure">
-        <button id="mSum" aria-pressed="true">Balance (sum)</button>
-        <button id="mCount" aria-pressed="false">Claims (count)</button>
-      </div>
-    </div>
-    <div class="field">
       <span class="lbl">BU <a href="#" id="buAll" class="muted" style="text-transform:none;font-weight:400">all</a> · <a href="#" id="buNone" class="muted" style="text-transform:none;font-weight:400">none</a></span>
       <div class="chips" id="buChips"></div>
     </div>
@@ -188,17 +183,28 @@
 
   <div class="banner" id="banner"></div>
 
-  <section class="hero" id="hero"></section>
+  <section id="hero"></section>
 
   <section class="panel">
-    <h2>Bridge: start → end</h2>
+    <h2>Balance bridge: start → end</h2>
     <p class="hint" id="wfHint">Claims matched 1:1 on ClaimID. Click a bar to list its claims below.</p>
     <div class="legend">
       <span><i style="background:var(--total)"></i>Start / end total</span>
       <span><i style="background:var(--down)"></i>▼ Went down</span>
       <span><i style="background:var(--up)"></i>▲ Went up</span>
     </div>
-    <svg id="wf" role="img" aria-label="Waterfall chart from start to end"></svg>
+    <svg id="wfSum" class="wf" role="img" aria-label="Balance waterfall from start to end"></svg>
+  </section>
+
+  <section class="panel">
+    <h2>Claim count bridge: start → end</h2>
+    <p class="hint">Number of claims in the status. Click a bar to list its claims below.</p>
+    <div class="legend">
+      <span><i style="background:var(--total)"></i>Start / end total</span>
+      <span><i style="background:var(--down)"></i>▼ Went down</span>
+      <span><i style="background:var(--up)"></i>▲ Went up</span>
+    </div>
+    <svg id="wfCount" class="wf" role="img" aria-label="Claim count waterfall from start to end"></svg>
   </section>
 
   <div class="grid2">
@@ -290,7 +296,7 @@ c,27,Accepted,50,2`;
 
   // ---------- state ----------
   const state = { rows: [], snaps: [], statuses: [], bus: [],
-    a: null, b: null, status: null, metric: "sum", buSel: null, cat: "all", sortKey: null, sortDir: 1, live: false, sig: "" };
+    a: null, b: null, status: null, buSel: null, cat: "all", sortKey: null, sortDir: 1, live: false, sig: "" };
   const $ = id => document.getElementById(id);
 
   // restore from URL hash
@@ -298,12 +304,11 @@ c,27,Accepted,50,2`;
   if (h.get("a")) state.a = h.get("a");
   if (h.get("b")) state.b = h.get("b");
   if (h.get("s")) state.status = h.get("s");
-  if (h.get("m")) state.metric = h.get("m") === "count" ? "count" : "sum";
   if (h.has("bu")) state.buSel = new Set(h.get("bu") ? h.get("bu").split("|") : []);
 
   function saveHash() {
     const p = new URLSearchParams();
-    p.set("a", state.a); p.set("b", state.b); p.set("s", state.status); p.set("m", state.metric);
+    p.set("a", state.a); p.set("b", state.b); p.set("s", state.status);
     if (state.buSel.size !== state.bus.length) p.set("bu", [...state.buSel].join("|"));
     history.replaceState(null, "", "#" + p.toString());
   }
@@ -424,8 +429,6 @@ c,27,Accepted,50,2`;
     opts($("status"), state.statuses, state.status);
     $("buChips").innerHTML = state.bus.map(b =>
       `<label class="chip"><input type="checkbox" value="${escapeHtml(b)}"${state.buSel.has(b) ? " checked" : ""}>${escapeHtml(b)}</label>`).join("");
-    $("mSum").setAttribute("aria-pressed", state.metric === "sum");
-    $("mCount").setAttribute("aria-pressed", state.metric === "count");
   }
 
   // ---------- comparison ----------
@@ -500,7 +503,7 @@ c,27,Accepted,50,2`;
   const isAdd = cat => cat === "new" || cat === "buin" || cat.startsWith("enter:");
 
   // ---------- render ----------
-  const fmt = (v, m) => (m || state.metric) === "count" ? Math.round(v).toLocaleString() : v.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  const fmt = (v, m) => m === "count" ? Math.round(v).toLocaleString() : v.toLocaleString(undefined, { maximumFractionDigits: 2 });
   const signed = (v, m) => (v > 0 ? "+" : v < 0 ? "−" : "") + fmt(Math.abs(v), m);
   const pct = (a, b) => a === 0 ? (b === 0 ? "0.0%" : "new") : ((b - a) / Math.abs(a) * 100).toFixed(1).replace("-", "−") + "%";
   const dirCls = v => v > 0 ? "up" : v < 0 ? "down" : "flat";
@@ -508,42 +511,42 @@ c,27,Accepted,50,2`;
   function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
 
   let lastClaims = [];
+  const MEASURES = [["sum", "Balance", "balance"], ["count", "Claims", "claims"]];
   function render() {
     saveHash();
-    const m = state.metric;
     const claims = compare();
     lastClaims = claims;
-    const br = bridge(claims, m);
-    const brC = bridge(claims, "count"), brS = bridge(claims, "sum");
-    const mName = m === "count" ? "claims" : "balance";
     $("subtitle").textContent = `“${state.status}” in snapshot ${state.a} → snapshot ${state.b} · ${state.buSel.size === state.bus.length ? "all BUs" : (state.buSel.size ? "BU " + [...state.buSel].join(", ") : "no BU selected")}`;
 
-    // hero
-    const d = br.end - br.start;
-    const downs = br.steps.filter(s => s.value < 0).reduce((t, s) => t + s.value, 0);
-    const ups = br.steps.filter(s => s.value > 0).reduce((t, s) => t + s.value, 0);
-    const other = m === "count" ? brS : brC, oName = m === "count" ? "balance" : "claims";
-    $("hero").innerHTML = `
-      <div class="card headline">
-        <div class="k">${escapeHtml(state.status)} · ${mName}</div>
-        <div class="v">${fmt(br.end)} <span class="delta ${dirCls(d)}">${arrow(d)} ${signed(d)} (${pct(br.start, br.end)})</span></div>
-        <div class="s">${oName}: ${fmt(other.start, m === "count" ? "sum" : "count")} → ${fmt(other.end, m === "count" ? "sum" : "count")}</div>
-      </div>
-      <div class="card"><div class="k">Start · snap ${escapeHtml(state.a)}</div><div class="v">${fmt(br.start)}</div><div class="s">${brC.start} claims · ${fmt(brS.start, "sum")} balance</div></div>
-      <div class="card"><div class="k">Went down</div><div class="v" style="color:var(--down-text)">▼ ${fmt(Math.abs(downs))}</div><div class="s">exits + balance decreases</div></div>
-      <div class="card"><div class="k">Went up</div><div class="v" style="color:var(--up-text)">▲ ${fmt(ups)}</div><div class="s">new + entered + increases</div></div>
-      <div class="card"><div class="k">End · snap ${escapeHtml(state.b)}</div><div class="v">${fmt(br.end)}</div><div class="s">${brC.end} claims · ${fmt(brS.end, "sum")} balance</div></div>`;
+    // hero: one ticker row per measure
+    $("hero").innerHTML = MEASURES.map(([m, title, unit]) => {
+      const br = bridge(claims, m), d = br.end - br.start;
+      const downs = br.steps.filter(s => s.value < 0).reduce((t, s) => t + s.value, 0);
+      const ups = br.steps.filter(s => s.value > 0).reduce((t, s) => t + s.value, 0);
+      const downNote = m === "count" ? "claims that left" : "exits + decreases";
+      const upNote = m === "count" ? "claims that arrived" : "new + entered + increases";
+      return `<div class="hero">
+        <div class="card headline">
+          <div class="k">${escapeHtml(state.status)} · ${title}</div>
+          <div class="v">${fmt(br.end, m)} <span class="delta ${dirCls(d)}">${arrow(d)} ${signed(d, m)} (${pct(br.start, br.end)})</span></div>
+        </div>
+        <div class="card"><div class="k">Start · snap ${escapeHtml(state.a)}</div><div class="v">${fmt(br.start, m)}</div><div class="s">${unit}</div></div>
+        <div class="card"><div class="k">Went down</div><div class="v" style="color:var(--down-text)">▼ ${fmt(Math.abs(downs), m)}</div><div class="s">${downNote}</div></div>
+        <div class="card"><div class="k">Went up</div><div class="v" style="color:var(--up-text)">▲ ${fmt(ups, m)}</div><div class="s">${upNote}</div></div>
+        <div class="card"><div class="k">End · snap ${escapeHtml(state.b)}</div><div class="v">${fmt(br.end, m)}</div><div class="s">${unit}</div></div>
+      </div>`; }).join("");
 
-    renderWaterfall(br, m);
-    renderFlow(claims, m);
-    renderBU(claims, m);
-    renderTape(claims, m);
+    renderWaterfall($("wfSum"), bridge(claims, "sum"), "sum");
+    renderWaterfall($("wfCount"), bridge(claims, "count"), "count");
+    renderFlow(claims);
+    renderBU(claims);
+    renderTape(claims);
     renderDetail();
   }
 
-  function renderWaterfall(br, m) {
-    const svg = $("wf");
-    const W = svg.clientWidth || 900, H = 380, pad = { l: 56, r: 12, t: 26, b: 64 };
+  function renderWaterfall(svg, br, m) {
+    const W = svg.clientWidth || 900, H = 340, pad = { l: 56, r: 12, t: 26, b: 64 };
+    const unit = m === "count" ? "claims" : "balance";
     const bars = [{ label: "Start", cat: "start", from: 0, to: br.start, total: true }];
     let run = br.start;
     for (const s of br.steps) { bars.push({ label: catLabel(s.cat), cat: s.cat, from: run, to: run + s.value, n: s.n, value: s.value }); run += s.value; }
@@ -552,23 +555,23 @@ c,27,Accepted,50,2`;
     const vals = bars.flatMap(b => [b.from, b.to]);
     let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
     if (hi === lo) hi = lo + 1;
-    const ticks = niceTicks(lo, hi, 5); lo = Math.min(lo, ticks[0]); hi = Math.max(hi, ticks[ticks.length - 1]);
+    let ticks = niceTicks(lo, hi, 5);
+    if (m === "count") ticks = ticks.filter(t => Number.isInteger(t));
+    lo = Math.min(lo, ticks[0]); hi = Math.max(hi, ticks[ticks.length - 1]);
     const y = v => pad.t + (hi - v) / (hi - lo) * (H - pad.t - pad.b);
     const slot = (W - pad.l - pad.r) / bars.length, bw = Math.min(72, slot * 0.62);
     const x = i => pad.l + slot * i + (slot - bw) / 2;
 
     let g = "";
-    for (const t of ticks) g += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/><text class="axis" x="${pad.l - 8}" y="${y(t) + 4}" text-anchor="end">${fmt(t)}</text>`;
+    for (const t of ticks) g += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/><text class="axis" x="${pad.l - 8}" y="${y(t) + 4}" text-anchor="end">${fmt(t, m)}</text>`;
     g += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(0)}" y2="${y(0)}" stroke="var(--text-secondary)" stroke-width="1"/>`;
     bars.forEach((b, i) => {
       const top = y(Math.max(b.from, b.to)), bot = y(Math.min(b.from, b.to));
       const hgt = Math.max(1, bot - top);
       const color = b.total ? "var(--total)" : b.to < b.from ? "var(--down)" : "var(--up)";
-      if (i < bars.length - 1) {
-        const nx = x(i + 1);
-        g += `<line x1="${x(i) + bw}" x2="${nx}" y1="${y(b.to)}" y2="${y(b.to)}" stroke="var(--text-secondary)" stroke-dasharray="3 3" stroke-width="1"/>`;
-      }
-      const lbl = b.total ? fmt(b.to) : (b.value > 0 ? "▲ " : "▼ ") + fmt(Math.abs(b.value));
+      if (i < bars.length - 1)
+        g += `<line x1="${x(i) + bw}" x2="${x(i + 1)}" y1="${y(b.to)}" y2="${y(b.to)}" stroke="var(--text-secondary)" stroke-dasharray="3 3" stroke-width="1"/>`;
+      const lbl = b.total ? fmt(b.to, m) : (b.value > 0 ? "▲ " : "▼ ") + fmt(Math.abs(b.value), m);
       const sel = state.cat === b.cat ? " sel" : "";
       g += `<g class="bar${sel}" data-i="${i}">
         <rect x="${x(i) - (slot - bw) / 2}" y="${pad.t}" width="${slot}" height="${H - pad.t - pad.b}" fill="transparent" stroke="none"/>
@@ -583,8 +586,8 @@ c,27,Accepted,50,2`;
     svg.querySelectorAll(".bar").forEach(el => {
       const b = bars[+el.dataset.i];
       el.addEventListener("mousemove", e => {
-        const body = b.total ? `${fmt(b.to)} ${m === "count" ? "claims" : "balance"}`
-          : `${signed(b.value)} ${m === "count" ? "claims" : "balance"}<br><span class="muted">${b.n} claim${b.n === 1 ? "" : "s"} · running total ${fmt(b.to)}</span>`;
+        const body = b.total ? `${fmt(b.to, m)} ${unit}`
+          : `${signed(b.value, m)} ${unit}<br><span class="muted">${b.n} claim${b.n === 1 ? "" : "s"} · running total ${fmt(b.to, m)}</span>`;
         showTip(e, `<b>${escapeHtml(b.label)}</b>${body}<br><span class="muted">Click to list claims</span>`);
       });
       el.addEventListener("mouseleave", hideTip);
@@ -608,17 +611,20 @@ c,27,Accepted,50,2`;
     return out;
   }
 
-  function renderFlow(claims, m) {
+  const deltaTd = (d, m) => `<td class="n" style="color:var(--${d < 0 ? "down-text" : d > 0 ? "up-text" : "text-secondary"})">${arrow(d)} ${signed(d, m)}</td>`;
+
+  function renderFlow(claims) {
     const groups = new Map();
     for (const c of claims) {
-      const g = groups.get(c.cat) || { cat: c.cat, n: 0, a: 0, b: 0, d: 0 };
-      g.n++; g.a += c.ra && !isAdd(c.cat) ? c.ra.bal : 0; g.b += c.rb ? c.rb.bal : 0; g.d += contrib(c, m);
+      const g = groups.get(c.cat) || { cat: c.cat, n: 0, a: 0, b: 0, ds: 0, dc: 0 };
+      g.n++; g.a += c.ra && !isAdd(c.cat) ? c.ra.bal : 0; g.b += c.rb ? c.rb.bal : 0;
+      g.ds += contrib(c, "sum"); g.dc += contrib(c, "count");
       groups.set(c.cat, g);
     }
-    const rows = [...groups.values()].sort((x, y) => x.d - y.d);
-    $("flowTable").innerHTML = `<thead><tr><th>Movement</th><th class="n">Claims</th><th class="n">Start bal.</th><th class="n">End bal.</th><th class="n">Impact (${m === "count" ? "count" : "bal."})</th></tr></thead><tbody>` +
-      rows.map(g => `<tr class="clickable" data-cat="${escapeHtml(g.cat)}"><td><span class="tag ${dirCls(g.d)}">${arrow(g.d)}</span> ${escapeHtml(catLabel(g.cat))}</td>
-        <td class="n">${g.n}</td><td class="n">${fmt(g.a, "sum")}</td><td class="n">${fmt(g.b, "sum")}</td><td class="n ${dirCls(g.d)}" style="color:var(--${g.d < 0 ? "down" : g.d > 0 ? "up" : "text-secondary"}-text, var(--text-secondary))">${signed(g.d)}</td></tr>`).join("") +
+    const rows = [...groups.values()].sort((x, y) => (x.dc - y.dc) || (x.ds - y.ds));
+    $("flowTable").innerHTML = `<thead><tr><th>Movement</th><th class="n">Claims</th><th class="n">Start bal.</th><th class="n">End bal.</th><th class="n">Δ Claims</th><th class="n">Δ Balance</th></tr></thead><tbody>` +
+      rows.map(g => { const lead = g.dc || g.ds; return `<tr class="clickable" data-cat="${escapeHtml(g.cat)}"><td><span class="tag ${dirCls(lead)}">${arrow(lead)}</span> ${escapeHtml(catLabel(g.cat))}</td>
+        <td class="n">${g.n}</td><td class="n">${fmt(g.a, "sum")}</td><td class="n">${fmt(g.b, "sum")}</td>${deltaTd(g.dc, "count")}${deltaTd(g.ds, "sum")}</tr>`; }).join("") +
       `</tbody>`;
     $("flowTable").querySelectorAll("tr.clickable").forEach(tr => tr.addEventListener("click", () => setCat(tr.dataset.cat)));
   }
@@ -633,19 +639,24 @@ c,27,Accepted,50,2`;
     return [...per.entries()].sort((x, y) => x[0].localeCompare(y[0], undefined, { numeric: true }));
   }
 
-  function renderBU(claims, m) {
-    const list = buStats(claims, m);
-    $("buTable").innerHTML = `<thead><tr><th>BU</th><th class="n">Start</th><th class="n">End</th><th class="n">Change</th><th class="n">%</th></tr></thead><tbody>` +
-      (list.length ? list.map(([bu, p]) => { const d = p.e - p.s; return `<tr><td>${escapeHtml(bu)}</td><td class="n">${fmt(p.s)}</td><td class="n">${fmt(p.e)}</td>
-        <td class="n" style="color:var(--${d < 0 ? "down-text" : d > 0 ? "up-text" : "text-secondary"})">${arrow(d)} ${signed(d)}</td><td class="n">${pct(p.s, p.e)}</td></tr>`; }).join("")
-        : `<tr><td colspan="5" class="muted">No claims match.</td></tr>`) + `</tbody>`;
+  function renderBU(claims) {
+    const bal = buStats(claims, "sum"), cnt = new Map(buStats(claims, "count"));
+    $("buTable").innerHTML = `<thead><tr><th rowspan="2">BU</th><th class="n" colspan="3" style="text-align:center">Balance</th><th class="n" colspan="3" style="text-align:center">Claims</th></tr>
+      <tr><th class="n">Start</th><th class="n">End</th><th class="n">Change</th><th class="n">Start</th><th class="n">End</th><th class="n">Change</th></tr></thead><tbody>` +
+      (bal.length ? bal.map(([bu, p]) => { const q = cnt.get(bu) || { s: 0, e: 0 };
+        return `<tr><td>${escapeHtml(bu)}</td><td class="n">${fmt(p.s, "sum")}</td><td class="n">${fmt(p.e, "sum")}</td>${deltaTd(p.e - p.s, "sum")}
+          <td class="n">${fmt(q.s, "count")}</td><td class="n">${fmt(q.e, "count")}</td>${deltaTd(q.e - q.s, "count")}</tr>`; }).join("")
+        : `<tr><td colspan="7" class="muted">No claims match.</td></tr>`) + `</tbody>`;
   }
 
-  function renderTape(claims, m) {
-    const br = bridge(claims, m);
-    const items = [["ALL", { s: br.start, e: br.end }], ...buStats(claims, m)];
-    const html = items.map(([sym, p]) => { const d = p.e - p.s, c = dirCls(d);
-      return `<span class="tick"><span class="sym">${escapeHtml(String(sym).toUpperCase())}</span><span class="val">${fmt(p.e)}</span><span class="${c}">${arrow(d)} ${signed(d)} (${pct(p.s, p.e)})</span></span>`; }).join("");
+  function renderTape(claims) {
+    const bS = bridge(claims, "sum"), bC = bridge(claims, "count");
+    const cnt = new Map(buStats(claims, "count"));
+    const items = [["ALL", { s: bS.start, e: bS.end }, { s: bC.start, e: bC.end }], ...buStats(claims, "sum").map(([bu, p]) => [bu, p, cnt.get(bu) || { s: 0, e: 0 }])];
+    const part = (p, m, suffix) => { const d = p.e - p.s;
+      return `<span class="val">${fmt(p.e, m)}${suffix}</span><span class="${dirCls(d)}">${arrow(d)} ${signed(d, m)}${m === "sum" ? ` (${pct(p.s, p.e)})` : ""}</span>`; };
+    const html = items.map(([sym, ps, pc]) =>
+      `<span class="tick"><span class="sym">${escapeHtml(String(sym).toUpperCase())}</span>${part(ps, "sum", "")}<span class="sepdot">·</span>${part(pc, "count", " clm")}</span>`).join("");
     $("tapeTrack").innerHTML = html.repeat(Math.max(2, 2 * Math.ceil(6 / items.length)));
   }
 
@@ -664,7 +675,7 @@ c,27,Accepted,50,2`;
       ["id", "ClaimID", c => c.id, false], ["bu", "BU", c => c.bu, false],
       ["sa", `Status @${state.a}`, c => c.ra ? c.ra.status : "—", false], ["ba", `Bal @${state.a}`, c => c.ra ? c.ra.bal : null, true],
       ["sb", `Status @${state.b}`, c => c.rb ? c.rb.status : "—", false], ["bb", `Bal @${state.b}`, c => c.rb ? c.rb.bal : null, true],
-      ["mv", "Movement", c => catLabel(c.cat), false], ["im", "Impact", c => contrib(c, state.metric), true],
+      ["mv", "Movement", c => catLabel(c.cat), false], ["ic", "Δ Claims", c => contrib(c, "count"), true], ["im", "Δ Balance", c => contrib(c, "sum"), true],
     ];
     if (state.sortKey) {
       const col = cols.find(c => c[0] === state.sortKey);
@@ -673,7 +684,7 @@ c,27,Accepted,50,2`;
     } else rows = rows.slice().sort((x, y) => String(x.id).localeCompare(String(y.id), undefined, { numeric: true }));
     $("detailTable").innerHTML = `<thead><tr>${cols.map(c => `<th data-k="${c[0]}" class="${c[3] ? "n" : ""}">${escapeHtml(c[1])}${state.sortKey === c[0] ? (state.sortDir > 0 ? " ↑" : " ↓") : ""}</th>`).join("")}</tr></thead><tbody>` +
       (rows.length ? rows.map(c => `<tr>${cols.map(col => { const v = col[2](c);
-        if (col[0] === "im") return `<td class="n" style="color:var(--${v < 0 ? "down-text" : v > 0 ? "up-text" : "text-secondary"})">${signed(v)}</td>`;
+        if (col[0] === "im" || col[0] === "ic") return `<td class="n" style="color:var(--${v < 0 ? "down-text" : v > 0 ? "up-text" : "text-secondary"})">${signed(v, col[0] === "ic" ? "count" : "sum")}</td>`;
         return `<td class="${col[3] ? "n" : ""}">${v === null ? "—" : escapeHtml(col[3] ? fmt(v, "sum") : v)}</td>`; }).join("")}</tr>`).join("")
         : `<tr><td colspan="${cols.length}" class="muted">No claims.</td></tr>`) + `</tbody>`;
     $("detailTable").querySelectorAll("th").forEach(th => th.addEventListener("click", () => {
@@ -699,8 +710,6 @@ c,27,Accepted,50,2`;
   $("snapA").addEventListener("change", e => { state.a = e.target.value; render(); });
   $("snapB").addEventListener("change", e => { state.b = e.target.value; render(); });
   $("status").addEventListener("change", e => { state.status = e.target.value; state.cat = "all"; render(); });
-  $("mSum").addEventListener("click", () => { state.metric = "sum"; buildControls(); render(); });
-  $("mCount").addEventListener("click", () => { state.metric = "count"; buildControls(); render(); });
   $("buChips").addEventListener("change", e => { if (e.target.checked) state.buSel.add(e.target.value); else state.buSel.delete(e.target.value); render(); });
   $("buAll").addEventListener("click", e => { e.preventDefault(); state.buSel = new Set(state.bus); buildControls(); render(); });
   $("buNone").addEventListener("click", e => { e.preventDefault(); state.buSel = new Set(); buildControls(); render(); });
