@@ -215,7 +215,7 @@
     <div class="assign-grid">
       <div>
         <h2>Assign work · <span id="asgSnap"></span></h2>
-        <p class="hint" style="margin:0">Pick a person, then assign every claim from the <b>start snapshot</b> that is in the current filters and claim list below. Assigning again overwrites the earlier owner. Names come from the sheet's <b>People</b> tab; assignments are saved to its <b>Assignments</b> tab.</p>
+        <p class="hint" style="margin:0">Pick a person, then assign every claim from the <b>start snapshot</b> that is in the current filters and claim list below. Assigning again overwrites the earlier owner. Names come from the sheet's <b>People</b> tab; assignments are saved to its <b>ClaimIDPeopleAssignments</b> tab.</p>
         <div class="people" id="people" role="group" aria-label="Person to assign"></div>
         <div class="assign-actions">
           <button id="assignBtn" class="primary">Assign</button>
@@ -303,7 +303,7 @@
   const REFRESH_MS = 60000;
   // People come from the sheet's "People" tab; assignments live in its "Assignments" tab.
   // Changes are written through the Apps Script web app (see apps-script/Code.gs in the repo).
-  const PEOPLE_TAB = "People", ASSIGN_TAB = "Assignments";
+  const PEOPLE_TAB = "People", ASSIGN_TAB = "ClaimIDPeopleAssignments";
   const SCRIPT_URL = qs.get("api") || "";
   let PEOPLE = [];
   const PEOPLE_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
@@ -385,13 +385,16 @@
 
   const norm = h => h.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
   // Returns null when the tab is missing (gviz then serves another tab, which won't have the right headers).
+  // Names in column A; an optional "Name" header row is skipped.
   function parsePeople(text) {
-    const t = parseCSV(text); if (!t.length) return null;
-    const i = t[0].map(norm).indexOf("name"); if (i < 0) return null;
-    return [...new Set(t.slice(1).map(r => (r[i] || "").trim()).filter(Boolean))];
+    const t = parseCSV(text); if (!t.length) return [];
+    const h = t[0].map(norm);
+    if (h.includes("claimid") || h.includes("snapshot")) return null; // tab missing → got the data tab
+    const i = Math.max(0, h.indexOf("name")), body = h.includes("name") ? t.slice(1) : t;
+    return [...new Set(body.map(r => (r[i] || "").trim()).filter(Boolean))];
   }
   function parseAssignments(text) {
-    const t = parseCSV(text); if (!t.length) return null;
+    const t = parseCSV(text); if (!t.length) return {}; // tab exists but is empty
     const h = t[0].map(norm), iS = h.indexOf("snapshot"), iI = h.indexOf("claimid"), iP = h.indexOf("assignedto");
     if (iS < 0 || iI < 0 || iP < 0 || h.includes("status") && !h.includes("assignedat")) return null;
     const out = {};
@@ -809,7 +812,7 @@
     if (!canWrite) { $("assignBtn").disabled = true; $("unassignBtn").disabled = true; }
     $("clearAllBtn").disabled = !canWrite || !totalAsg();
     let setup = "";
-    if (!state.peopleOk) setup += `<div class="warnline">No <b>${PEOPLE_TAB}</b> tab found in the sheet (column header “Name”).</div>`;
+    if (!state.peopleOk) setup += `<div class="warnline">No <b>${PEOPLE_TAB}</b> tab found in the sheet (names in column A).</div>`;
     if (!canWrite) setup += `<div class="warnline">Assigning is off until the sheet's Apps Script web app is connected.</div>`;
     $("asgSetup").innerHTML = setup;
 

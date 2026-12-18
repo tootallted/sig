@@ -2,9 +2,9 @@
  * SIG – claim assignment backend for the snapshot comparison page.
  *
  * Paste this into the Google Sheet: Extensions → Apps Script → Code.gs.
- * 1. Run `setup` once (authorize when asked). It creates two tabs:
- *      People       – one name per row under the "Name" header (edit freely).
- *      Assignments  – one row per (snapshot, ClaimID) with who it is assigned to.
+ * 1. Run `setup` once (authorize when asked). It creates any of these tabs that are missing:
+ *      People                    – one name per row in column A (edit freely).
+ *      ClaimIDPeopleAssignments  – one row per (snapshot, ClaimID) with who it is assigned to.
  * 2. Deploy → New deployment → type "Web app":
  *      Execute as: Me      Who has access: Anyone
  *    Copy the Web app URL into SCRIPT_URL on the page.
@@ -14,7 +14,7 @@
  */
 
 const PEOPLE_SHEET = 'People';
-const ASSIGN_SHEET = 'Assignments';
+const ASSIGN_SHEET = 'ClaimIDPeopleAssignments';
 const ASSIGN_HEADERS = ['snapshot', 'ClaimID', 'BU', 'Status', 'balance', 'Assigned to', 'Assigned at'];
 const DEFAULT_PEOPLE = ['Pratik', 'Pam', 'Poonam', 'Ramesh', 'Phoby'];
 
@@ -23,18 +23,16 @@ function setup() {
   let people = ss.getSheetByName(PEOPLE_SHEET);
   if (!people) {
     people = ss.insertSheet(PEOPLE_SHEET);
-    people.getRange(1, 1, DEFAULT_PEOPLE.length + 1, 1)
-      .setValues([['Name']].concat(DEFAULT_PEOPLE.map(n => [n])));
-    people.setFrozenRows(1);
+    people.getRange(1, 1, DEFAULT_PEOPLE.length, 1).setValues(DEFAULT_PEOPLE.map(n => [n]));
   }
   assignSheet_();
 }
 
 function assignSheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let sh = ss.getSheetByName(ASSIGN_SHEET);
-  if (!sh) {
-    sh = ss.insertSheet(ASSIGN_SHEET);
+  let sh = ss.getSheetByName(ASSIGN_SHEET) || ss.insertSheet(ASSIGN_SHEET);
+  if (String(sh.getRange(1, 1, 1, 1).getValues()[0][0]) !== ASSIGN_HEADERS[0]) {
+    if (sh.getLastRow() > 0) sh.insertRowBefore(1);
     sh.getRange(1, 1, 1, ASSIGN_HEADERS.length).setValues([ASSIGN_HEADERS]);
     sh.setFrozenRows(1);
     sh.getRange('A:B').setNumberFormat('@'); // keep snapshot / ClaimID as text
