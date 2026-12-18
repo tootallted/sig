@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snapshot comparison · SIG</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f6f7f9;
+    --surface-1: #ffffff;
+    --surface-2: #f0f2f5;
+    --border: #e2e5ea;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --total: #257de0;
+    --down: #dc3c3d;
+    --up: #0a8f1f;
+    --up-text: #006c10;
+    --down-text: #b42324;
+    --grid: #e6e8ec;
+    --tape-bg: #101418;
+    --tape-text: #e8eaed;
+    --tape-up: #3ddc5a;
+    --tape-down: #ff6b6b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --bg: #111214;
+      --surface-1: #191919;
+      --surface-2: #222326;
+      --border: #303236;
+      --text-primary: #efefef;
+      --text-secondary: #9c9c9c;
+      --total: #338ced;
+      --down: #eb6263;
+      --up: #0aac23;
+      --up-text: #3fcf58;
+      --down-text: #ff8586;
+      --grid: #2a2c30;
+      --tape-bg: #050607;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text-primary);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  header.top {
+    display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+    padding: 18px 24px 10px;
+  }
+  header.top h1 { font-size: 20px; margin: 0; font-weight: 650; }
+  header.top .sub { color: var(--text-secondary); }
+  .live { margin-left: auto; display: flex; align-items: center; gap: 10px; color: var(--text-secondary); font-size: 13px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--up); display: inline-block; }
+  .dot.off { background: var(--down); }
+  .dot.pulse { animation: pulse 1s ease-out; }
+  @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(10,172,35,.6); } 100% { box-shadow: 0 0 0 8px rgba(10,172,35,0); } }
+  button {
+    font: inherit; color: var(--text-primary); background: var(--surface-1);
+    border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; cursor: pointer;
+  }
+  button:hover { background: var(--surface-2); }
+
+  /* ticker tape */
+  .tape { background: var(--tape-bg); color: var(--tape-text); overflow: hidden; white-space: nowrap;
+    font: 600 14px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; border-block: 1px solid #000; }
+  .tape-track { display: inline-block; padding: 10px 0; animation: scroll 40s linear infinite; }
+  .tape:hover .tape-track { animation-play-state: paused; }
+  @media (prefers-reduced-motion: reduce) { .tape-track { animation: none; } .tape { overflow-x: auto; } }
+  @keyframes scroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+  .tick { display: inline-block; margin: 0 28px; }
+  .tick .sym { color: #fff; margin-right: 8px; letter-spacing: .04em; }
+  .tick .val { margin-right: 8px; }
+  .tick .up { color: var(--tape-up); }
+  .tick .down { color: var(--tape-down); }
+  .tick .flat { color: #aab; }
+
+  main { padding: 16px 24px 40px; max-width: 1280px; margin: 0 auto; }
+  .filters {
+    display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: flex-end;
+    background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px;
+  }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field > label, .field > .lbl { font-size: 12px; color: var(--text-secondary); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  select { font: inherit; color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; min-width: 120px; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; }
+  .seg button[aria-pressed="true"] { background: var(--total); color: #fff; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; cursor: pointer; user-select: none; }
+  .chip input { margin: 0; accent-color: var(--total); }
+  .arrow-sep { color: var(--text-secondary); padding-bottom: 6px; }
+
+  .banner { margin-top: 12px; padding: 10px 14px; border-radius: 8px; border: 1px solid #e0b400; background: rgba(251,179,21,.12); display: none; }
+  .banner.show { display: block; }
+
+  .hero { display: grid; grid-template-columns: 2fr repeat(4, 1fr); gap: 12px; margin-top: 16px; }
+  @media (max-width: 1000px) { .hero { grid-template-columns: repeat(2, 1fr); } }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .card .k { font-size: 12px; color: var(--text-secondary); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .card .v { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .card .s { color: var(--text-secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
+  @media (max-width: 1000px) { .card.headline { grid-column: span 2; } }
+  .card.headline .v { font-size: 36px; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .delta { font-size: 18px; font-weight: 650; }
+  .delta.up { color: var(--up-text); }
+  .delta.down { color: var(--down-text); }
+  .delta.flat { color: var(--text-secondary); }
+  @media (max-width: 560px) { .hero { grid-template-columns: 1fr; } .card.headline { grid-column: span 1; } }
+
+  .panel { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-top: 16px; }
+  .panel h2 { font-size: 15px; margin: 0 0 2px; }
+  .panel .hint { color: var(--text-secondary); font-size: 13px; margin: 0 0 10px; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--text-secondary); margin-bottom: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+  #wf { width: 100%; height: 380px; display: block; }
+  #wf .bar { cursor: pointer; }
+  #wf .bar:hover rect, #wf .bar.sel rect { stroke: var(--text-primary); stroke-width: 1.5; }
+  #wf text { fill: var(--text-primary); font-size: 12px; font-variant-numeric: tabular-nums; }
+  #wf text.axis { fill: var(--text-secondary); font-size: 11px; }
+  #wf text.cat { fill: var(--text-secondary); font-size: 12px; }
+  .tip { position: fixed; pointer-events: none; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px; font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.15); display: none; z-index: 10; font-variant-numeric: tabular-nums; }
+  .tip b { display: block; margin-bottom: 2px; }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  th { font-size: 12px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: .03em; cursor: pointer; white-space: nowrap; }
+  td.n, th.n { text-align: right; }
+  tr.clickable { cursor: pointer; }
+  tr.clickable:hover td { background: var(--surface-2); }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; background: var(--surface-2); }
+  .tag.down { color: var(--down-text); }
+  .tag.up { color: var(--up-text); }
+  .tablewrap { max-height: 460px; overflow: auto; }
+  .muted { color: var(--text-secondary); }
+  .toolbar { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 8px; }
+  footer { color: var(--text-secondary); font-size: 12px; text-align: center; padding: 10px; }
+  footer a { color: inherit; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <h1>Snapshot comparison</h1>
+  <span class="sub" id="subtitle">Loading…</span>
+  <div class="live">
+    <span class="dot" id="liveDot"></span>
+    <span id="liveText">Connecting…</span>
+    <button id="refreshBtn" title="Reload from Google Sheet">Refresh</button>
+  </div>
+</header>
+
+<div class="tape" id="tape" aria-label="Ticker by business unit"><div class="tape-track" id="tapeTrack"></div></div>
+
+<main>
+  <section class="filters" aria-label="Filters">
+    <div class="field">
+      <label for="snapA">Start snapshot</label>
+      <select id="snapA"></select>
+    </div>
+    <div class="arrow-sep">→</div>
+    <div class="field">
+      <label for="snapB">End snapshot</label>
+      <select id="snapB"></select>
+    </div>
+    <div class="field">
+      <label for="status">Status</label>
+      <select id="status"></select>
+    </div>
+    <div class="field">
+      <span class="lbl">Measure</span>
+      <div class="seg" role="group" aria-label="Measure">
+        <button id="mSum" aria-pressed="true">Balance (sum)</button>
+        <button id="mCount" aria-pressed="false">Claims (count)</button>
+      </div>
+    </div>
+    <div class="field">
+      <span class="lbl">BU <a href="#" id="buAll" class="muted" style="text-transform:none;font-weight:400">all</a> · <a href="#" id="buNone" class="muted" style="text-transform:none;font-weight:400">none</a></span>
+      <div class="chips" id="buChips"></div>
+    </div>
+  </section>
+
+  <div class="banner" id="banner"></div>
+
+  <section class="hero" id="hero"></section>
+
+  <section class="panel">
+    <h2>Bridge: start → end</h2>
+    <p class="hint" id="wfHint">Claims matched 1:1 on ClaimID. Click a bar to list its claims below.</p>
+    <div class="legend">
+      <span><i style="background:var(--total)"></i>Start / end total</span>
+      <span><i style="background:var(--down)"></i>▼ Went down</span>
+      <span><i style="background:var(--up)"></i>▲ Went up</span>
+    </div>
+    <svg id="wf" role="img" aria-label="Waterfall chart from start to end"></svg>
+  </section>
+
+  <div class="grid2">
+    <section class="panel">
+      <h2>Movement summary</h2>
+      <p class="hint">What happened to the start claims, and what was added.</p>
+      <table id="flowTable"></table>
+    </section>
+    <section class="panel">
+      <h2>By BU</h2>
+      <p class="hint">Start vs end for the selected status, per business unit.</p>
+      <table id="buTable"></table>
+    </section>
+  </div>
+
+  <section class="panel">
+    <div class="toolbar">
+      <div>
+        <h2 id="detailTitle">Claim detail</h2>
+        <p class="hint" style="margin:0">Every claim in the start set or the end set.</p>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <select id="catFilter" aria-label="Filter claims by movement"></select>
+        <button id="csvBtn">Download CSV</button>
+      </div>
+    </div>
+    <div class="tablewrap"><table id="detailTable"></table></div>
+  </section>
+</main>
+
+<footer>Data: <a id="srcLink" target="_blank" rel="noopener">Google Sheet</a> · refreshes every 60 s</footer>
+<div class="tip" id="tip"></div>
+
+<script>
+(() => {
+  // ---------- config ----------
+  const qs = new URLSearchParams(location.search);
+  const SHEET_ID = qs.get("sheet") || "14zyYnvsKY8EMyvWDESVXXQEGcqAGItVM1hDS1HQA_8E";
+  const GID = qs.get("gid") || "0";
+  const REFRESH_MS = 60000;
+  document.getElementById("srcLink").href = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit#gid=${GID}`;
+
+  // Copy of the sample sheet, used only when the live sheet can't be reached.
+  const SAMPLE = `BU,ClaimID,Status,balance,snapshot
+a,1,Accepted,100,1
+a,2,Accepted,100,1
+a,3,Accepted,50,1
+a,4,Accepted,50,1
+a,5,Accepted,100,1
+b,6,Accepted,100,1
+b,7,Accepted,50,1
+b,8,Accepted,50,1
+b,9,Accepted,100,1
+b,10,Accepted,100,1
+b,11,Accepted,50,1
+c,12,Accepted,50,1
+c,13,Accepted,100,1
+c,14,Accepted,100,1
+c,15,Accepted,50,1
+c,16,Accepted,50,1
+c,17,Accepted,50,1
+a,1,Paid,0,2
+a,2,Paid,0,2
+a,3,Paid,0,2
+a,4,Paid,0,2
+a,5,Accepted,100,2
+b,6,Accepted,100,2
+b,7,Paid,0,2
+b,8,Paid,0,2
+b,9,Accepted,100,2
+b,10,Accepted,100,2
+b,11,Accepted,50,2
+c,12,Paid,0,2
+c,13,Paid,0,2
+c,14,Paid,0,2
+c,15,Paid,0,2
+c,16,Paid,0,2
+c,17,Accepted,50,2
+a,18,Accepted,100,2
+a,19,Accepted,75,2
+a,20,Accepted,50,2
+b,21,Accepted,100,2
+b,22,Accepted,75,2
+b,23,Accepted,50,2
+c,24,Accepted,100,2
+c,25,Accepted,75,2
+c,26,Accepted,50,2
+c,27,Accepted,50,2`;
+
+  // ---------- state ----------
+  const state = { rows: [], snaps: [], statuses: [], bus: [],
+    a: null, b: null, status: null, metric: "sum", buSel: null, cat: "all", sortKey: null, sortDir: 1, live: false, sig: "" };
+  const $ = id => document.getElementById(id);
+
+  // restore from URL hash
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get("a")) state.a = h.get("a");
+  if (h.get("b")) state.b = h.get("b");
+  if (h.get("s")) state.status = h.get("s");
+  if (h.get("m")) state.metric = h.get("m") === "count" ? "count" : "sum";
+  if (h.has("bu")) state.buSel = new Set(h.get("bu") ? h.get("bu").split("|") : []);
+
+  function saveHash() {
+    const p = new URLSearchParams();
+    p.set("a", state.a); p.set("b", state.b); p.set("s", state.status); p.set("m", state.metric);
+    if (state.buSel.size !== state.bus.length) p.set("bu", [...state.buSel].join("|"));
+    history.replaceState(null, "", "#" + p.toString());
+  }
+
+  // ---------- loading ----------
+  function parseCSV(text) {
+    const out = []; let row = [], f = "", q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) {
+        if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; }
+        else f += c;
+      } else if (c === '"') q = true;
+      else if (c === ",") { row.push(f); f = ""; }
+      else if (c === "\n" || c === "\r") {
+        if (c === "\r" && text[i + 1] === "\n") i++;
+        row.push(f); out.push(row); row = []; f = "";
+      } else f += c;
+    }
+    if (f !== "" || row.length) { row.push(f); out.push(row); }
+    return out.filter(r => r.some(x => x.trim() !== ""));
+  }
+
+  function toRecords(table) {
+    if (!table.length) throw new Error("Sheet is empty");
+    const head = table[0].map(x => x.trim().toLowerCase().replace(/[^a-z0-9]/g, ""));
+    const find = (...names) => head.findIndex(x => names.includes(x));
+    const iBU = find("bu", "businessunit"), iID = find("claimid", "claim", "id"),
+          iSt = find("status"), iBal = find("balance", "amount", "sum"), iSnap = find("snapshot", "snap", "snapshotdate");
+    const missing = [["BU", iBU], ["ClaimID", iID], ["Status", iSt], ["balance", iBal], ["snapshot", iSnap]].filter(x => x[1] < 0).map(x => x[0]);
+    if (missing.length) throw new Error("Missing column(s): " + missing.join(", "));
+    return table.slice(1).map(r => ({
+      bu: (r[iBU] || "").trim() || "(blank)",
+      id: (r[iID] || "").trim(),
+      status: (r[iSt] || "").trim() || "(blank)",
+      bal: parseFloat(String(r[iBal] || "").replace(/[$,\s]/g, "")) || 0,
+      snap: (r[iSnap] || "").trim(),
+    })).filter(r => r.id && r.snap);
+  }
+
+  async function fetchSheet() {
+    // gviz CSV endpoint: works for sheets shared "Anyone with the link can view" (or published).
+    const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&gid=${GID}&_=${Date.now()}`;
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const text = await res.text();
+    if (/^\s*</.test(text)) throw new Error("Sheet is not shared publicly (got a sign-in page)");
+    return text;
+  }
+
+  async function load(initial) {
+    let text, live = true, err = null;
+    try { text = await fetchSheet(); }
+    catch (e) { err = e; live = false; }
+    if (!live) {
+      if (state.rows.length && !initial) { setLive(false, "Refresh failed · showing last data"); return; }
+      text = SAMPLE;
+    }
+    let recs;
+    try { recs = toRecords(parseCSV(text)); }
+    catch (e) { showBanner("Could not read the sheet: " + e.message); setLive(false, "Error"); return; }
+
+    const banner = $("banner");
+    if (!live) {
+      showBanner(`<b>Showing the built-in sample data.</b> The live Google Sheet couldn't be loaded (${escapeHtml(err.message)}).
+        To go live, open the sheet → <b>Share</b> → General access: <b>Anyone with the link · Viewer</b>, then press Refresh.`);
+    } else banner.classList.remove("show");
+
+    const sig = text.length + ":" + hash(text);
+    const changed = sig !== state.sig;
+    state.sig = sig;
+    setLive(live, live ? "Live · updated " + new Date().toLocaleTimeString() : "Sample data");
+    if (changed || initial) ingest(recs);
+  }
+
+  function hash(s) { let x = 0; for (let i = 0; i < s.length; i++) x = (x * 31 + s.charCodeAt(i)) | 0; return x; }
+  function showBanner(html) { const b = $("banner"); b.innerHTML = html; b.classList.add("show"); }
+  function setLive(ok, text) {
+    const d = $("liveDot"); d.classList.toggle("off", !ok);
+    d.classList.remove("pulse"); void d.offsetWidth; if (ok) d.classList.add("pulse");
+    $("liveText").textContent = text;
+  }
+
+  // ---------- data prep ----------
+  function sortSnaps(list) {
+    const allNum = list.every(s => s !== "" && !isNaN(+s));
+    if (allNum) return list.sort((x, y) => +x - +y);
+    const allDate = list.every(s => !isNaN(Date.parse(s)));
+    if (allDate) return list.sort((x, y) => Date.parse(x) - Date.parse(y));
+    return list.sort((x, y) => x.localeCompare(y, undefined, { numeric: true }));
+  }
+
+  function ingest(recs) {
+    state.rows = recs;
+    state.snaps = sortSnaps([...new Set(recs.map(r => r.snap))]);
+    state.bus = [...new Set(recs.map(r => r.bu))].sort((x, y) => x.localeCompare(y, undefined, { numeric: true }));
+    const stCount = {};
+    recs.forEach(r => stCount[r.status] = (stCount[r.status] || 0) + 1);
+    state.statuses = Object.keys(stCount).sort((x, y) => stCount[y] - stCount[x]);
+
+    const n = state.snaps.length;
+    if (!state.snaps.includes(state.a)) state.a = state.snaps[Math.max(0, n - 2)];
+    if (!state.snaps.includes(state.b)) state.b = state.snaps[n - 1];
+    if (!state.statuses.includes(state.status)) state.status = state.statuses[0];
+    if (!state.buSel) state.buSel = new Set(state.bus);
+    else {
+      // keep the user's selection; auto-include BUs that just appeared if all were selected
+      state.buSel = new Set([...state.buSel].filter(b => state.bus.includes(b)));
+    }
+    buildControls();
+    render();
+  }
+
+  function buildControls() {
+    const opts = (sel, list, cur) => { sel.innerHTML = list.map(v => `<option${v === cur ? " selected" : ""}>${escapeHtml(v)}</option>`).join(""); };
+    opts($("snapA"), state.snaps, state.a);
+    opts($("snapB"), state.snaps, state.b);
+    opts($("status"), state.statuses, state.status);
+    $("buChips").innerHTML = state.bus.map(b =>
+      `<label class="chip"><input type="checkbox" value="${escapeHtml(b)}"${state.buSel.has(b) ? " checked" : ""}>${escapeHtml(b)}</label>`).join("");
+    $("mSum").setAttribute("aria-pressed", state.metric === "sum");
+    $("mCount").setAttribute("aria-pressed", state.metric === "count");
+  }
+
+  // ---------- comparison ----------
+  // Categories, in bridge order.
+  function compare() {
+    const { a, b, status: S, buSel } = state;
+    const A = new Map(), B = new Map();
+    for (const r of state.rows) {
+      if (r.snap === a) A.set(r.id, r);
+      if (r.snap === b) B.set(r.id, r);
+    }
+    const inBU = r => buSel.has(r.bu);
+    const claims = []; // {id, bu, a, b, cat, startVal, endVal}
+    const startSet = [...A.values()].filter(r => r.status === S && inBU(r));
+    const startIds = new Set(startSet.map(r => r.id));
+
+    for (const ra of startSet) {
+      const rb = B.get(ra.id);
+      let cat;
+      if (!rb) cat = "dropped";
+      else if (rb.status !== S) cat = "exit:" + rb.status;
+      else if (!inBU(rb)) cat = "buout";
+      else cat = rb.bal < ra.bal ? "remain-down" : rb.bal > ra.bal ? "remain-up" : "remain-flat";
+      claims.push({ id: ra.id, bu: ra.bu, ra, rb, cat });
+    }
+    for (const rb of B.values()) {
+      if (rb.status !== S || !inBU(rb) || startIds.has(rb.id)) continue;
+      const ra = A.get(rb.id);
+      let cat;
+      if (!ra) cat = "new";
+      else if (ra.status !== S) cat = "enter:" + ra.status;
+      else cat = "buin"; // was in status S but outside the BU filter
+      claims.push({ id: rb.id, bu: rb.bu, ra, rb, cat });
+    }
+    return claims;
+  }
+
+  const val = (r, m) => !r ? 0 : m === "count" ? 1 : r.bal;
+
+  function catLabel(cat) {
+    if (cat.startsWith("exit:")) return "Moved to " + cat.slice(5);
+    if (cat.startsWith("enter:")) return "Came from " + cat.slice(6);
+    return ({ dropped: "Not in end snapshot", buout: "Moved to unselected BU", "remain-down": "Still " + state.status + ", balance ↓",
+      "remain-up": "Still " + state.status + ", balance ↑", "remain-flat": "Still " + state.status + ", unchanged",
+      new: "New claims", buin: "Moved in from unselected BU" })[cat] || cat;
+  }
+
+  // Contribution of one claim to the bridge (for the selected metric).
+  function contrib(c, m) {
+    const sa = val(c.ra, m), sb = val(c.rb, m);
+    if (c.cat.startsWith("remain")) return sb - sa;
+    if (c.cat.startsWith("exit:") || c.cat === "dropped" || c.cat === "buout") return -sa;
+    return sb; // new / enter / buin
+  }
+
+  function bridge(claims, m) {
+    const start = claims.filter(c => !isAdd(c.cat)).reduce((t, c) => t + val(c.ra, m), 0);
+    const groups = new Map();
+    for (const c of claims) {
+      if (c.cat === "remain-flat") continue;
+      const g = groups.get(c.cat) || { cat: c.cat, value: 0, n: 0, sum: 0 };
+      g.value += contrib(c, m); g.n++; g.sum += contrib(c, "sum");
+      groups.set(c.cat, g);
+    }
+    const order = cat => cat.startsWith("exit:") ? 0 : cat === "dropped" ? 1 : cat === "buout" ? 2 :
+      cat === "remain-down" ? 3 : cat === "remain-up" ? 4 : cat.startsWith("enter:") ? 5 : cat === "buin" ? 6 : 7;
+    const steps = [...groups.values()].filter(g => g.value !== 0)
+      .sort((x, y) => order(x.cat) - order(y.cat) || Math.abs(y.value) - Math.abs(x.value));
+    const end = start + steps.reduce((t, g) => t + g.value, 0);
+    return { start, end, steps };
+  }
+  const isAdd = cat => cat === "new" || cat === "buin" || cat.startsWith("enter:");
+
+  // ---------- render ----------
+  const fmt = (v, m) => (m || state.metric) === "count" ? Math.round(v).toLocaleString() : v.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  const signed = (v, m) => (v > 0 ? "+" : v < 0 ? "−" : "") + fmt(Math.abs(v), m);
+  const pct = (a, b) => a === 0 ? (b === 0 ? "0.0%" : "new") : ((b - a) / Math.abs(a) * 100).toFixed(1).replace("-", "−") + "%";
+  const dirCls = v => v > 0 ? "up" : v < 0 ? "down" : "flat";
+  const arrow = v => v > 0 ? "▲" : v < 0 ? "▼" : "■";
+  function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
+
+  let lastClaims = [];
+  function render() {
+    saveHash();
+    const m = state.metric;
+    const claims = compare();
+    lastClaims = claims;
+    const br = bridge(claims, m);
+    const brC = bridge(claims, "count"), brS = bridge(claims, "sum");
+    const mName = m === "count" ? "claims" : "balance";
+    $("subtitle").textContent = `“${state.status}” in snapshot ${state.a} → snapshot ${state.b} · ${state.buSel.size === state.bus.length ? "all BUs" : (state.buSel.size ? "BU " + [...state.buSel].join(", ") : "no BU selected")}`;
+
+    // hero
+    const d = br.end - br.start;
+    const downs = br.steps.filter(s => s.value < 0).reduce((t, s) => t + s.value, 0);
+    const ups = br.steps.filter(s => s.value > 0).reduce((t, s) => t + s.value, 0);
+    const other = m === "count" ? brS : brC, oName = m === "count" ? "balance" : "claims";
+    $("hero").innerHTML = `
+      <div class="card headline">
+        <div class="k">${escapeHtml(state.status)} · ${mName}</div>
+        <div class="v">${fmt(br.end)} <span class="delta ${dirCls(d)}">${arrow(d)} ${signed(d)} (${pct(br.start, br.end)})</span></div>
+        <div class="s">${oName}: ${fmt(other.start, m === "count" ? "sum" : "count")} → ${fmt(other.end, m === "count" ? "sum" : "count")}</div>
+      </div>
+      <div class="card"><div class="k">Start · snap ${escapeHtml(state.a)}</div><div class="v">${fmt(br.start)}</div><div class="s">${brC.start} claims · ${fmt(brS.start, "sum")} balance</div></div>
+      <div class="card"><div class="k">Went down</div><div class="v" style="color:var(--down-text)">▼ ${fmt(Math.abs(downs))}</div><div class="s">exits + balance decreases</div></div>
+      <div class="card"><div class="k">Went up</div><div class="v" style="color:var(--up-text)">▲ ${fmt(ups)}</div><div class="s">new + entered + increases</div></div>
+      <div class="card"><div class="k">End · snap ${escapeHtml(state.b)}</div><div class="v">${fmt(br.end)}</div><div class="s">${brC.end} claims · ${fmt(brS.end, "sum")} balance</div></div>`;
+
+    renderWaterfall(br, m);
+    renderFlow(claims, m);
+    renderBU(claims, m);
+    renderTape(claims, m);
+    renderDetail();
+  }
+
+  function renderWaterfall(br, m) {
+    const svg = $("wf");
+    const W = svg.clientWidth || 900, H = 380, pad = { l: 56, r: 12, t: 26, b: 64 };
+    const bars = [{ label: "Start", cat: "start", from: 0, to: br.start, total: true }];
+    let run = br.start;
+    for (const s of br.steps) { bars.push({ label: catLabel(s.cat), cat: s.cat, from: run, to: run + s.value, n: s.n, value: s.value }); run += s.value; }
+    bars.push({ label: "End", cat: "end", from: 0, to: br.end, total: true });
+
+    const vals = bars.flatMap(b => [b.from, b.to]);
+    let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
+    if (hi === lo) hi = lo + 1;
+    const ticks = niceTicks(lo, hi, 5); lo = Math.min(lo, ticks[0]); hi = Math.max(hi, ticks[ticks.length - 1]);
+    const y = v => pad.t + (hi - v) / (hi - lo) * (H - pad.t - pad.b);
+    const slot = (W - pad.l - pad.r) / bars.length, bw = Math.min(72, slot * 0.62);
+    const x = i => pad.l + slot * i + (slot - bw) / 2;
+
+    let g = "";
+    for (const t of ticks) g += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/><text class="axis" x="${pad.l - 8}" y="${y(t) + 4}" text-anchor="end">${fmt(t)}</text>`;
+    g += `<line x1="${pad.l}" x2="${W - pad.r}" y1="${y(0)}" y2="${y(0)}" stroke="var(--text-secondary)" stroke-width="1"/>`;
+    bars.forEach((b, i) => {
+      const top = y(Math.max(b.from, b.to)), bot = y(Math.min(b.from, b.to));
+      const hgt = Math.max(1, bot - top);
+      const color = b.total ? "var(--total)" : b.to < b.from ? "var(--down)" : "var(--up)";
+      if (i < bars.length - 1) {
+        const nx = x(i + 1);
+        g += `<line x1="${x(i) + bw}" x2="${nx}" y1="${y(b.to)}" y2="${y(b.to)}" stroke="var(--text-secondary)" stroke-dasharray="3 3" stroke-width="1"/>`;
+      }
+      const lbl = b.total ? fmt(b.to) : (b.value > 0 ? "▲ " : "▼ ") + fmt(Math.abs(b.value));
+      const sel = state.cat === b.cat ? " sel" : "";
+      g += `<g class="bar${sel}" data-i="${i}">
+        <rect x="${x(i) - (slot - bw) / 2}" y="${pad.t}" width="${slot}" height="${H - pad.t - pad.b}" fill="transparent" stroke="none"/>
+        <rect x="${x(i)}" y="${top}" width="${bw}" height="${hgt}" rx="3" fill="${color}"/>
+        <text x="${x(i) + bw / 2}" y="${top - 7}" text-anchor="middle" font-weight="600">${lbl}</text>
+      </g>`;
+      g += wrapLabel(b.label, x(i) + bw / 2, H - pad.b + 16, slot - 4);
+    });
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    svg.innerHTML = g;
+
+    svg.querySelectorAll(".bar").forEach(el => {
+      const b = bars[+el.dataset.i];
+      el.addEventListener("mousemove", e => {
+        const body = b.total ? `${fmt(b.to)} ${m === "count" ? "claims" : "balance"}`
+          : `${signed(b.value)} ${m === "count" ? "claims" : "balance"}<br><span class="muted">${b.n} claim${b.n === 1 ? "" : "s"} · running total ${fmt(b.to)}</span>`;
+        showTip(e, `<b>${escapeHtml(b.label)}</b>${body}<br><span class="muted">Click to list claims</span>`);
+      });
+      el.addEventListener("mouseleave", hideTip);
+      el.addEventListener("click", () => { setCat(state.cat === b.cat ? "all" : b.cat); });
+    });
+  }
+
+  function wrapLabel(text, cx, y0, maxW) {
+    const words = text.split(" "), lines = []; let cur = "";
+    const maxChars = Math.max(6, Math.floor(maxW / 6.6));
+    for (const w of words) { if ((cur + " " + w).trim().length > maxChars && cur) { lines.push(cur); cur = w; } else cur = (cur + " " + w).trim(); }
+    if (cur) lines.push(cur);
+    return lines.slice(0, 3).map((l, i) => `<text class="cat" x="${cx}" y="${y0 + i * 14}" text-anchor="middle">${escapeHtml(l)}</text>`).join("");
+  }
+
+  function niceTicks(lo, hi, n) {
+    const span = hi - lo, step0 = span / n, mag = Math.pow(10, Math.floor(Math.log10(step0)));
+    const step = [1, 2, 2.5, 5, 10].map(s => s * mag).find(s => span / s <= n) || mag * 10;
+    const out = []; for (let v = Math.floor(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(10));
+    if (out[out.length - 1] < hi) out.push(out[out.length - 1] + step);
+    return out;
+  }
+
+  function renderFlow(claims, m) {
+    const groups = new Map();
+    for (const c of claims) {
+      const g = groups.get(c.cat) || { cat: c.cat, n: 0, a: 0, b: 0, d: 0 };
+      g.n++; g.a += c.ra && !isAdd(c.cat) ? c.ra.bal : 0; g.b += c.rb ? c.rb.bal : 0; g.d += contrib(c, m);
+      groups.set(c.cat, g);
+    }
+    const rows = [...groups.values()].sort((x, y) => x.d - y.d);
+    $("flowTable").innerHTML = `<thead><tr><th>Movement</th><th class="n">Claims</th><th class="n">Start bal.</th><th class="n">End bal.</th><th class="n">Impact (${m === "count" ? "count" : "bal."})</th></tr></thead><tbody>` +
+      rows.map(g => `<tr class="clickable" data-cat="${escapeHtml(g.cat)}"><td><span class="tag ${dirCls(g.d)}">${arrow(g.d)}</span> ${escapeHtml(catLabel(g.cat))}</td>
+        <td class="n">${g.n}</td><td class="n">${fmt(g.a, "sum")}</td><td class="n">${fmt(g.b, "sum")}</td><td class="n ${dirCls(g.d)}" style="color:var(--${g.d < 0 ? "down" : g.d > 0 ? "up" : "text-secondary"}-text, var(--text-secondary))">${signed(g.d)}</td></tr>`).join("") +
+      `</tbody>`;
+    $("flowTable").querySelectorAll("tr.clickable").forEach(tr => tr.addEventListener("click", () => setCat(tr.dataset.cat)));
+  }
+
+  function buStats(claims, m) {
+    const per = new Map();
+    for (const c of claims) {
+      const st = c.ra && !isAdd(c.cat) ? c.ra.bu : null, en = c.rb && (c.cat.startsWith("remain") || isAdd(c.cat)) ? c.rb.bu : null;
+      if (st) { const p = per.get(st) || { s: 0, e: 0 }; p.s += val(c.ra, m); per.set(st, p); }
+      if (en) { const p = per.get(en) || { s: 0, e: 0 }; p.e += val(c.rb, m); per.set(en, p); }
+    }
+    return [...per.entries()].sort((x, y) => x[0].localeCompare(y[0], undefined, { numeric: true }));
+  }
+
+  function renderBU(claims, m) {
+    const list = buStats(claims, m);
+    $("buTable").innerHTML = `<thead><tr><th>BU</th><th class="n">Start</th><th class="n">End</th><th class="n">Change</th><th class="n">%</th></tr></thead><tbody>` +
+      (list.length ? list.map(([bu, p]) => { const d = p.e - p.s; return `<tr><td>${escapeHtml(bu)}</td><td class="n">${fmt(p.s)}</td><td class="n">${fmt(p.e)}</td>
+        <td class="n" style="color:var(--${d < 0 ? "down-text" : d > 0 ? "up-text" : "text-secondary"})">${arrow(d)} ${signed(d)}</td><td class="n">${pct(p.s, p.e)}</td></tr>`; }).join("")
+        : `<tr><td colspan="5" class="muted">No claims match.</td></tr>`) + `</tbody>`;
+  }
+
+  function renderTape(claims, m) {
+    const br = bridge(claims, m);
+    const items = [["ALL", { s: br.start, e: br.end }], ...buStats(claims, m)];
+    const html = items.map(([sym, p]) => { const d = p.e - p.s, c = dirCls(d);
+      return `<span class="tick"><span class="sym">${escapeHtml(String(sym).toUpperCase())}</span><span class="val">${fmt(p.e)}</span><span class="${c}">${arrow(d)} ${signed(d)} (${pct(p.s, p.e)})</span></span>`; }).join("");
+    $("tapeTrack").innerHTML = html.repeat(Math.max(2, 2 * Math.ceil(6 / items.length)));
+  }
+
+  function setCat(cat) { state.cat = cat; render(); $("detailTitle").scrollIntoView({ behavior: "smooth", block: "nearest" }); }
+
+  function renderDetail() {
+    const cats = [...new Set(lastClaims.map(c => c.cat))];
+    if (state.cat !== "all" && !["start", "end"].includes(state.cat) && !cats.includes(state.cat)) state.cat = "all";
+    $("catFilter").innerHTML = [["all", "All movements"], ["start", "Start set"], ["end", "End set"], ...cats.map(c => [c, catLabel(c)])]
+      .map(([v, l]) => `<option value="${escapeHtml(v)}"${v === state.cat ? " selected" : ""}>${escapeHtml(l)}</option>`).join("");
+    let rows = lastClaims.filter(c => state.cat === "all" ? true
+      : state.cat === "start" ? !isAdd(c.cat)
+      : state.cat === "end" ? (c.cat.startsWith("remain") || isAdd(c.cat))
+      : c.cat === state.cat);
+    const cols = [
+      ["id", "ClaimID", c => c.id, false], ["bu", "BU", c => c.bu, false],
+      ["sa", `Status @${state.a}`, c => c.ra ? c.ra.status : "—", false], ["ba", `Bal @${state.a}`, c => c.ra ? c.ra.bal : null, true],
+      ["sb", `Status @${state.b}`, c => c.rb ? c.rb.status : "—", false], ["bb", `Bal @${state.b}`, c => c.rb ? c.rb.bal : null, true],
+      ["mv", "Movement", c => catLabel(c.cat), false], ["im", "Impact", c => contrib(c, state.metric), true],
+    ];
+    if (state.sortKey) {
+      const col = cols.find(c => c[0] === state.sortKey);
+      rows = rows.slice().sort((x, y) => { const a = col[2](x), b = col[2](y);
+        return (typeof a === "number" || typeof b === "number" ? (a ?? -Infinity) - (b ?? -Infinity) : String(a).localeCompare(String(b), undefined, { numeric: true })) * state.sortDir; });
+    } else rows = rows.slice().sort((x, y) => String(x.id).localeCompare(String(y.id), undefined, { numeric: true }));
+    $("detailTable").innerHTML = `<thead><tr>${cols.map(c => `<th data-k="${c[0]}" class="${c[3] ? "n" : ""}">${escapeHtml(c[1])}${state.sortKey === c[0] ? (state.sortDir > 0 ? " ↑" : " ↓") : ""}</th>`).join("")}</tr></thead><tbody>` +
+      (rows.length ? rows.map(c => `<tr>${cols.map(col => { const v = col[2](c);
+        if (col[0] === "im") return `<td class="n" style="color:var(--${v < 0 ? "down-text" : v > 0 ? "up-text" : "text-secondary"})">${signed(v)}</td>`;
+        return `<td class="${col[3] ? "n" : ""}">${v === null ? "—" : escapeHtml(col[3] ? fmt(v, "sum") : v)}</td>`; }).join("")}</tr>`).join("")
+        : `<tr><td colspan="${cols.length}" class="muted">No claims.</td></tr>`) + `</tbody>`;
+    $("detailTable").querySelectorAll("th").forEach(th => th.addEventListener("click", () => {
+      if (state.sortKey === th.dataset.k) state.sortDir *= -1; else { state.sortKey = th.dataset.k; state.sortDir = 1; }
+      renderDetail();
+    }));
+    $("detailTable")._rows = rows; $("detailTable")._cols = cols;
+  }
+
+  // ---------- tooltip ----------
+  const tip = $("tip");
+  function showTip(e, html) {
+    tip.innerHTML = html; tip.style.display = "block";
+    const r = tip.getBoundingClientRect();
+    let x = e.clientX + 14, y = e.clientY + 14;
+    if (x + r.width > innerWidth - 8) x = e.clientX - r.width - 14;
+    if (y + r.height > innerHeight - 8) y = e.clientY - r.height - 14;
+    tip.style.left = x + "px"; tip.style.top = y + "px";
+  }
+  function hideTip() { tip.style.display = "none"; }
+
+  // ---------- events ----------
+  $("snapA").addEventListener("change", e => { state.a = e.target.value; render(); });
+  $("snapB").addEventListener("change", e => { state.b = e.target.value; render(); });
+  $("status").addEventListener("change", e => { state.status = e.target.value; state.cat = "all"; render(); });
+  $("mSum").addEventListener("click", () => { state.metric = "sum"; buildControls(); render(); });
+  $("mCount").addEventListener("click", () => { state.metric = "count"; buildControls(); render(); });
+  $("buChips").addEventListener("change", e => { if (e.target.checked) state.buSel.add(e.target.value); else state.buSel.delete(e.target.value); render(); });
+  $("buAll").addEventListener("click", e => { e.preventDefault(); state.buSel = new Set(state.bus); buildControls(); render(); });
+  $("buNone").addEventListener("click", e => { e.preventDefault(); state.buSel = new Set(); buildControls(); render(); });
+  $("catFilter").addEventListener("change", e => { state.cat = e.target.value; render(); });
+  $("refreshBtn").addEventListener("click", () => load(false));
+  $("csvBtn").addEventListener("click", () => {
+    const rows = $("detailTable")._rows || [], cols = $("detailTable")._cols || [];
+    const esc = v => { v = v === null || v === undefined ? "" : String(v); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
+    const csv = [cols.map(c => esc(c[1])).join(","), ...rows.map(r => cols.map(c => esc(c[2](r))).join(","))].join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    a.download = `snapshot_${state.a}_to_${state.b}_${state.status}.csv`; a.click();
+  });
+  let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => state.rows.length && render(), 150); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) load(false); });
+
+  load(true);
+  setInterval(() => { if (!document.hidden) load(false); }, REFRESH_MS);
+})();
+</script>
+</body>
+</html>
