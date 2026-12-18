@@ -135,6 +135,28 @@
   .tablewrap { max-height: 460px; overflow: auto; }
   .muted { color: var(--text-secondary); }
   .toolbar { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: 8px; }
+  /* assignment */
+  .assign-grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 24px; }
+  @media (max-width: 900px) { .assign-grid { grid-template-columns: 1fr; } }
+  .people { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 12px; }
+  .person { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border-radius: 999px; font-weight: 600; }
+  .person[aria-pressed="true"] { border-color: var(--text-primary); box-shadow: inset 0 0 0 1px var(--text-primary); background: var(--surface-2); }
+  .pdot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+  .assign-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  button.primary { background: var(--total); border-color: var(--total); color: #fff; font-weight: 600; }
+  button.primary:hover { filter: brightness(1.08); background: var(--total); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.danger { color: var(--down-text); }
+  .scope { margin-top: 10px; color: var(--text-secondary); font-size: 13px; }
+  .scope b { color: var(--text-primary); }
+  .warnline { color: var(--down-text); }
+  .wbar { height: 8px; border-radius: 4px; background: var(--total); min-width: 2px; }
+  .wbar-wrap { width: 120px; background: var(--surface-2); border-radius: 4px; }
+  #workTable td.nowork { color: var(--down-text); font-weight: 600; }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text-primary); color: var(--surface-1);
+    padding: 8px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 30; }
+  .toast.show { opacity: 1; }
+  select.asg { min-width: 110px; padding: 2px 6px; }
   footer { color: var(--text-secondary); font-size: 12px; text-align: center; padding: 10px; }
   footer a { color: inherit; }
 </style>
@@ -189,6 +211,30 @@
 
   <div class="banner" id="banner"></div>
 
+  <section class="panel" id="assignPanel">
+    <div class="assign-grid">
+      <div>
+        <h2>Assign work · <span id="asgSnap"></span></h2>
+        <p class="hint" style="margin:0">Pick a person, then assign every claim from the <b>start snapshot</b> that is in the current filters and claim list below. Assigning again overwrites the earlier owner.</p>
+        <div class="people" id="people" role="group" aria-label="Person to assign"></div>
+        <div class="assign-actions">
+          <button id="assignBtn" class="primary">Assign</button>
+          <button id="unassignBtn">Unassign these</button>
+          <button id="clearAllBtn" class="danger">Clear all assignments</button>
+        </div>
+        <div class="scope" id="asgScope"></div>
+      </div>
+      <div>
+        <div class="toolbar" style="margin-bottom:4px">
+          <h2 style="margin:0">Workload · <span id="wlSnap"></span></h2>
+          <button id="asgCsvBtn">Export assignments</button>
+        </div>
+        <p class="hint">Everyone assigned in this snapshot. Click a name to see their claims below.</p>
+        <table id="workTable"></table>
+      </div>
+    </div>
+  </section>
+
   <section id="hero"></section>
 
   <section class="panel">
@@ -234,6 +280,7 @@
       </div>
       <div style="display:flex;gap:8px;align-items:center">
         <select id="catFilter" aria-label="Filter claims by movement"></select>
+        <select id="whoFilter" aria-label="Filter claims by assignee"></select>
         <button id="csvBtn">Download CSV</button>
       </div>
     </div>
@@ -243,6 +290,7 @@
 
 <footer>Data: <a id="srcLink" target="_blank" rel="noopener">Google Sheet</a> · refreshes every 60 s</footer>
 <div class="tip" id="tip"></div>
+<div class="toast" id="toast" role="status"></div>
 
 <script>
 (() => {
@@ -251,12 +299,17 @@
   const SHEET_ID = qs.get("sheet") || "1-gvnHfAGPvcsAm3BITYs_zkXR2Bdarz-woSbiTB6Pqs";
   const GID = qs.get("gid") || "0";
   const REFRESH_MS = 60000;
+  // People who can be assigned work (edit this list to change it).
+  const PEOPLE = ["Pratik", "Pam", "Poonam", "Ramesh", "Phoby"];
+  const PEOPLE_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
+  const personColor = n => PEOPLE_COLORS[PEOPLE.indexOf(n) % PEOPLE_COLORS.length] || "#999";
+  const STORE_KEY = "sig.assignments.v1";
   document.getElementById("srcLink").href = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit#gid=${GID}`;
 
 
   // ---------- state ----------
   const state = { rows: [], snaps: [], statuses: [], bus: [],
-    a: null, b: null, stSel: null, buSel: null, cat: "all", sortKey: null, sortDir: 1, live: false, sig: "" };
+    a: null, b: null, stSel: null, buSel: null, cat: "all", who: "all", person: null, sortKey: null, sortDir: 1, live: false, sig: "" };
   const $ = id => document.getElementById(id);
 
   // restore from URL hash
@@ -514,6 +567,7 @@
     renderFlow(claims);
     renderBU(claims);
     renderDetail();
+    renderAssign();
   }
 
   function renderWaterfall(svg, br, m) {
@@ -623,17 +677,28 @@
 
   function setCat(cat) { state.cat = cat; render(); $("detailTitle").scrollIntoView({ behavior: "smooth", block: "nearest" }); }
 
+  function visibleRows() {
+    const asg = snapAsg();
+    return lastClaims.filter(c => state.cat === "all" ? true
+      : state.cat === "start" ? !isAdd(c.cat)
+      : state.cat === "end" ? (isRemain(c.cat) || isAdd(c.cat))
+      : c.cat === state.cat)
+      .filter(c => state.who === "all" ? true
+        : state.who === "_none" ? (c.ra && !isAdd(c.cat) && !asg[c.id])
+        : (c.ra && !isAdd(c.cat) && asg[c.id] === state.who));
+  }
+
   function renderDetail() {
     const cats = [...new Set(lastClaims.map(c => c.cat))];
     if (state.cat !== "all" && !["start", "end"].includes(state.cat) && !cats.includes(state.cat)) state.cat = "all";
     $("catFilter").innerHTML = [["all", "All movements"], ["start", "Start set"], ["end", "End set"], ...cats.map(c => [c, catLabel(c)])]
       .map(([v, l]) => `<option value="${escapeHtml(v)}"${v === state.cat ? " selected" : ""}>${escapeHtml(l)}</option>`).join("");
-    let rows = lastClaims.filter(c => state.cat === "all" ? true
-      : state.cat === "start" ? !isAdd(c.cat)
-      : state.cat === "end" ? (isRemain(c.cat) || isAdd(c.cat))
-      : c.cat === state.cat);
+    $("whoFilter").innerHTML = [["all", "All assignees"], ["_none", "Unassigned"], ...PEOPLE.map(n => [n, n])]
+      .map(([v, l]) => `<option value="${escapeHtml(v)}"${v === state.who ? " selected" : ""}>${escapeHtml(l)}</option>`).join("");
+    let rows = visibleRows();
     const cols = [
       ["id", "ClaimID", c => c.id, false], ["bu", "BU", c => c.bu, false],
+      ["as", "Assigned to", c => ownerOf(c), false],
       ["sa", `Status @${state.a}`, c => c.ra ? c.ra.status : "—", false], ["ba", `Bal @${state.a}`, c => c.ra ? c.ra.bal : null, true],
       ["sb", `Status @${state.b}`, c => c.rb ? c.rb.status : "—", false], ["bb", `Bal @${state.b}`, c => c.rb ? c.rb.bal : null, true],
       ["mv", "Movement", c => catLabel(c.cat), false], ["ic", "Δ Claims", c => contrib(c, "count"), true], ["im", "Δ Balance", c => contrib(c, "sum"), true],
@@ -645,6 +710,8 @@
     } else rows = rows.slice().sort((x, y) => String(x.id).localeCompare(String(y.id), undefined, { numeric: true }));
     $("detailTable").innerHTML = `<thead><tr>${cols.map(c => `<th data-k="${c[0]}" class="${c[3] ? "n" : ""}">${escapeHtml(c[1])}${state.sortKey === c[0] ? (state.sortDir > 0 ? " ↑" : " ↓") : ""}</th>`).join("")}</tr></thead><tbody>` +
       (rows.length ? rows.map(c => `<tr>${cols.map(col => { const v = col[2](c);
+        if (col[0] === "as") return v === null ? `<td class="muted">—</td>`
+          : `<td><select class="asg" data-id="${escapeHtml(c.id)}" aria-label="Assign claim ${escapeHtml(c.id)}"><option value="">—</option>${PEOPLE.map(n => `<option${n === v ? " selected" : ""}>${escapeHtml(n)}</option>`).join("")}</select></td>`;
         if (col[0] === "im" || col[0] === "ic") return `<td class="n" style="color:var(--${v < 0 ? "down-text" : v > 0 ? "up-text" : "text-secondary"})">${signed(v, col[0] === "ic" ? "count" : "sum")}</td>`;
         return `<td class="${col[3] ? "n" : ""}">${v === null ? "—" : escapeHtml(col[3] ? fmt(v, "sum") : v)}</td>`; }).join("")}</tr>`).join("")
         : `<tr><td colspan="${cols.length}" class="muted">No claims.</td></tr>`) + `</tbody>`;
@@ -652,7 +719,72 @@
       if (state.sortKey === th.dataset.k) state.sortDir *= -1; else { state.sortKey = th.dataset.k; state.sortDir = 1; }
       renderDetail();
     }));
+    $("detailTable").querySelectorAll("select.asg").forEach(sel => sel.addEventListener("change", () => {
+      const m = snapAsg(); if (sel.value) m[sel.dataset.id] = sel.value; else delete m[sel.dataset.id];
+      saveStore(); render(); toast(sel.value ? `Claim ${sel.dataset.id} → ${sel.value}` : `Claim ${sel.dataset.id} unassigned`);
+    }));
     $("detailTable")._rows = rows; $("detailTable")._cols = cols;
+  }
+
+  // ---------- assignments (saved in this browser) ----------
+  // Shape: { [sheetId]: { [snapshot]: { [claimId]: person } } }
+  function loadStore() { try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch { return {}; } }
+  let store = loadStore();
+  function saveStore() { localStorage.setItem(STORE_KEY, JSON.stringify(store)); }
+  function snapAsg(snap = state.a) { const s = (store[SHEET_ID] ||= {}); return (s[snap] ||= {}); }
+  const ownerOf = c => c.ra && !isAdd(c.cat) ? (snapAsg()[c.id] || "") : null; // null = not in start snapshot
+  addEventListener("storage", e => { if (e.key === STORE_KEY) { store = loadStore(); render(); } });
+
+  function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2200); }
+
+  // Claims the Assign button acts on: the rows currently listed in the claim table that exist in the start snapshot.
+  function targetClaims() { return (visibleRows() || []).filter(c => c.ra && !isAdd(c.cat)); }
+
+  function renderAssign() {
+    $("asgSnap").textContent = "snapshot " + state.a;
+    $("wlSnap").textContent = "snapshot " + state.a;
+    $("people").innerHTML = PEOPLE.map(n => `<button class="person" data-p="${escapeHtml(n)}" aria-pressed="${state.person === n}"><span class="pdot" style="background:${personColor(n)}"></span>${escapeHtml(n)}</button>`).join("");
+    const t = targetClaims(), asg = snapAsg();
+    const p = state.person;
+    $("assignBtn").disabled = !p || !t.length;
+    $("assignBtn").textContent = p ? `Assign ${t.length} claim${t.length === 1 ? "" : "s"} to ${p}` : "Pick a person first";
+    const owned = t.filter(c => asg[c.id]);
+    $("unassignBtn").disabled = !owned.length;
+    $("unassignBtn").textContent = `Unassign these (${owned.length})`;
+    const total = Object.values(store[SHEET_ID] || {}).reduce((n, m) => n + Object.keys(m).length, 0);
+    $("clearAllBtn").disabled = !total;
+
+    const scope = [`<b>${t.length}</b> start-snapshot claim${t.length === 1 ? "" : "s"} in view`,
+      `status: ${escapeHtml(stText())}`, `BU: ${escapeHtml(state.buSel.size === state.bus.length ? "all" : [...state.buSel].join(", ") || "none")}`];
+    if (state.cat !== "all") scope.push(`movement: ${escapeHtml(state.cat === "start" ? "start set" : state.cat === "end" ? "end set" : catLabel(state.cat))}`);
+    if (state.who !== "all") scope.push(`assignee: ${escapeHtml(state.who === "_none" ? "unassigned" : state.who)}`);
+    const other = owned.filter(c => asg[c.id] !== p);
+    let warn = "";
+    if (p && other.length) {
+      const by = {}; other.forEach(c => by[asg[c.id]] = (by[asg[c.id]] || 0) + 1);
+      warn = `<div class="warnline">${other.length} already assigned (${Object.entries(by).map(([k, v]) => `${escapeHtml(k)} ${v}`).join(", ")}) will move to ${escapeHtml(p)}.</div>`;
+    }
+    $("asgScope").innerHTML = scope.join(" · ") + warn;
+
+    // workload: every assignment in this snapshot (independent of the filters)
+    const A = new Map(state.rows.filter(r => r.snap === state.a).map(r => [r.id, r]));
+    const per = Object.fromEntries(PEOPLE.map(n => [n, { n: 0, bal: 0 }]));
+    for (const [id, who] of Object.entries(asg)) {
+      const r = A.get(id); if (!r) continue;
+      (per[who] ||= { n: 0, bal: 0 }); per[who].n++; per[who].bal += r.bal;
+    }
+    const max = Math.max(1, ...Object.values(per).map(x => x.n));
+    const unassigned = (visibleRows() ? lastClaims : []).filter(c => c.ra && !isAdd(c.cat) && !asg[c.id]).length;
+    $("workTable").innerHTML = `<thead><tr><th>Person</th><th class="n">Claims</th><th class="n">Balance</th><th></th></tr></thead><tbody>` +
+      Object.entries(per).map(([n, x]) => `<tr class="clickable" data-who="${escapeHtml(n)}">
+        <td><span class="pdot" style="background:${personColor(n)}"></span>&nbsp; ${escapeHtml(n)}</td>
+        <td class="n ${x.n ? "" : "nowork"}">${x.n ? x.n : "0 · no work"}</td><td class="n">${fmt(x.bal, "sum")}</td>
+        <td><div class="wbar-wrap"><div class="wbar" style="width:${x.n / max * 100}%;background:${personColor(n)}${x.n ? "" : ";min-width:0"}"></div></div></td></tr>`).join("") +
+      `<tr class="clickable" data-who="_none"><td class="muted">Unassigned (in current filters)</td><td class="n">${unassigned}</td><td></td><td></td></tr></tbody>`;
+    $("workTable").querySelectorAll("tr.clickable").forEach(tr => tr.addEventListener("click", () => {
+      state.who = state.who === tr.dataset.who ? "all" : tr.dataset.who; state.cat = "all"; render();
+      $("detailTitle").scrollIntoView({ behavior: "smooth", block: "start" });
+    }));
   }
 
   // ---------- tooltip ----------
@@ -716,6 +848,32 @@
   document.addEventListener("click", e => { Object.values(MS).forEach(m => { if (m.isOpen() && !m.contains(e.target)) m.open(false); }); });
   document.addEventListener("keydown", e => { if (e.key === "Escape") Object.values(MS).forEach(m => { if (m.isOpen()) { m.open(false); m.focus(); } }); });
   $("catFilter").addEventListener("change", e => { state.cat = e.target.value; render(); });
+  $("whoFilter").addEventListener("change", e => { state.who = e.target.value; render(); });
+  $("people").addEventListener("click", e => { const b = e.target.closest(".person"); if (!b) return; state.person = state.person === b.dataset.p ? null : b.dataset.p; renderAssign(); });
+  $("assignBtn").addEventListener("click", () => {
+    const p = state.person, t = targetClaims(); if (!p || !t.length) return;
+    const m = snapAsg(); t.forEach(c => m[c.id] = p); saveStore(); render();
+    toast(`Assigned ${t.length} claim${t.length === 1 ? "" : "s"} to ${p}`);
+  });
+  $("unassignBtn").addEventListener("click", () => {
+    const m = snapAsg(), t = targetClaims().filter(c => m[c.id]); t.forEach(c => delete m[c.id]); saveStore(); render();
+    toast(`Unassigned ${t.length} claim${t.length === 1 ? "" : "s"}`);
+  });
+  $("clearAllBtn").addEventListener("click", () => {
+    const total = Object.values(store[SHEET_ID] || {}).reduce((n, m) => n + Object.keys(m).length, 0);
+    if (!total || !confirm(`Remove all ${total} assignment${total === 1 ? "" : "s"} for every person and snapshot?`)) return;
+    delete store[SHEET_ID]; saveStore(); state.who = "all"; render(); toast("All assignments cleared");
+  });
+  $("asgCsvBtn").addEventListener("click", () => {
+    const A = new Map(state.rows.filter(r => r.snap === state.a).map(r => [r.id, r]));
+    const esc = v => { v = v == null ? "" : String(v); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
+    const lines = [["Assigned to", "ClaimID", "BU", "Status", "balance", "snapshot"].join(",")];
+    Object.entries(snapAsg()).sort((x, y) => x[1].localeCompare(y[1]) || x[0].localeCompare(y[0], undefined, { numeric: true }))
+      .forEach(([id, who]) => { const r = A.get(id); if (r) lines.push([who, id, r.bu, r.status, r.bal, state.a].map(esc).join(",")); });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
+    a.download = `assignments_snapshot_${state.a}.csv`; a.click();
+  });
   $("refreshBtn").addEventListener("click", () => load(false));
   $("csvBtn").addEventListener("click", () => {
     const rows = $("detailTable")._rows || [], cols = $("detailTable")._cols || [];
