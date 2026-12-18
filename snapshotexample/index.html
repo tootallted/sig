@@ -304,7 +304,7 @@
   // People come from the sheet's "People" tab; assignments live in its "Assignments" tab.
   // Changes are written through the Apps Script web app (see apps-script/Code.gs in the repo).
   const PEOPLE_TAB = "People", ASSIGN_TAB = "ClaimIDPeopleAssignments";
-  const SCRIPT_URL = qs.get("api") || "";
+  const SCRIPT_URL = qs.get("api") || "https://script.google.com/macros/s/AKfycbzmvHKY88oWSi_Cfw88PyGjKSl875cH9Ppa9qaTDgoNL_j9hVZEw3WbYCIF6cQYT50tRQ/exec";
   let PEOPLE = [];
   const PEOPLE_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
   const personColor = n => { const i = allPeople().indexOf(n); return i < 0 ? "#999" : PEOPLE_COLORS[i % PEOPLE_COLORS.length]; };
