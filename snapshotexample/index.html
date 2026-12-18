@@ -19,10 +19,6 @@
     --up-text: #006c10;
     --down-text: #b42324;
     --grid: #e6e8ec;
-    --tape-bg: #101418;
-    --tape-text: #e8eaed;
-    --tape-up: #3ddc5a;
-    --tape-down: #ff6b6b;
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -39,7 +35,6 @@
       --up-text: #3fcf58;
       --down-text: #ff8586;
       --grid: #2a2c30;
-      --tape-bg: #050607;
     }
   }
   * { box-sizing: border-box; }
@@ -64,19 +59,6 @@
   }
   button:hover { background: var(--surface-2); }
 
-  /* ticker tape */
-  .tape { background: var(--tape-bg); color: var(--tape-text); overflow: hidden; white-space: nowrap;
-    font: 600 14px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; border-block: 1px solid #000; }
-  .tape-track { display: inline-block; padding: 10px 0; animation: scroll 40s linear infinite; }
-  .tape:hover .tape-track { animation-play-state: paused; }
-  @media (prefers-reduced-motion: reduce) { .tape-track { animation: none; } .tape { overflow-x: auto; } }
-  @keyframes scroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-  .tick { display: inline-block; margin: 0 28px; }
-  .tick .sym { color: #fff; margin-right: 8px; letter-spacing: .04em; }
-  .tick .val { margin-right: 8px; }
-  .tick .up { color: var(--tape-up); }
-  .tick .down { color: var(--tape-down); }
-  .tick .flat { color: #aab; }
 
   main { padding: 16px 24px 40px; max-width: 1280px; margin: 0 auto; }
   .filters {
@@ -110,7 +92,6 @@
   .banner.show { display: block; }
 
   #hero .hero + .hero { margin-top: 12px; }
-  .tick .sepdot { color: #667; margin: 0 10px; }
   .hero { display: grid; grid-template-columns: 2fr repeat(4, 1fr); gap: 12px; margin-top: 16px; }
   @media (max-width: 1000px) { .hero { grid-template-columns: repeat(2, 1fr); } }
   .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
@@ -170,7 +151,6 @@
   </div>
 </header>
 
-<div class="tape" id="tape" aria-label="Ticker by business unit"><div class="tape-track" id="tapeTrack"></div></div>
 
 <main>
   <section class="filters" aria-label="Filters">
@@ -184,15 +164,22 @@
       <select id="snapB"></select>
     </div>
     <div class="field">
-      <label for="status">Status</label>
-      <select id="status"></select>
+      <label for="stBtn">Status</label>
+      <div class="ms" id="stMs">
+        <button type="button" id="stBtn" class="ms-btn" aria-haspopup="listbox" aria-expanded="false"><span id="stBtnText"></span><span class="ms-caret">▾</span></button>
+        <div class="ms-panel" id="stPanel" hidden>
+          <input type="search" id="stSearch" placeholder="Search…" autocomplete="off">
+          <div class="ms-actions"><button type="button" id="stAll">Select all</button><button type="button" id="stNone">Clear</button></div>
+          <div class="ms-list" id="stList" role="listbox" aria-multiselectable="true"></div>
+        </div>
+      </div>
     </div>
     <div class="field">
       <label for="buBtn">BU</label>
       <div class="ms" id="buMs">
-        <button type="button" id="buBtn" class="ms-btn" aria-haspopup="listbox" aria-expanded="false"><span id="buBtnText">All BUs</span><span class="ms-caret">▾</span></button>
+        <button type="button" id="buBtn" class="ms-btn" aria-haspopup="listbox" aria-expanded="false"><span id="buBtnText"></span><span class="ms-caret">▾</span></button>
         <div class="ms-panel" id="buPanel" hidden>
-          <input type="search" id="buSearch" placeholder="Search BUs…" autocomplete="off">
+          <input type="search" id="buSearch" placeholder="Search…" autocomplete="off">
           <div class="ms-actions"><button type="button" id="buAll">Select all</button><button type="button" id="buNone">Clear</button></div>
           <div class="ms-list" id="buList" role="listbox" aria-multiselectable="true"></div>
         </div>
@@ -269,19 +256,19 @@
 
   // ---------- state ----------
   const state = { rows: [], snaps: [], statuses: [], bus: [],
-    a: null, b: null, status: null, buSel: null, cat: "all", sortKey: null, sortDir: 1, live: false, sig: "" };
+    a: null, b: null, stSel: null, buSel: null, cat: "all", sortKey: null, sortDir: 1, live: false, sig: "" };
   const $ = id => document.getElementById(id);
 
   // restore from URL hash
   const h = new URLSearchParams(location.hash.slice(1));
   if (h.get("a")) state.a = h.get("a");
   if (h.get("b")) state.b = h.get("b");
-  if (h.get("s")) state.status = h.get("s");
+  if (h.has("s")) state.stSel = new Set(h.get("s") ? h.get("s").split("|") : []);
   if (h.has("bu")) state.buSel = new Set(h.get("bu") ? h.get("bu").split("|") : []);
 
   function saveHash() {
     const p = new URLSearchParams();
-    p.set("a", state.a); p.set("b", state.b); p.set("s", state.status);
+    p.set("a", state.a); p.set("b", state.b); p.set("s", [...state.stSel].join("|"));
     if (state.buSel.size !== state.bus.length) p.set("bu", [...state.buSel].join("|"));
     history.replaceState(null, "", "#" + p.toString());
   }
@@ -385,9 +372,10 @@
     const n = state.snaps.length;
     if (!state.snaps.includes(state.a)) state.a = state.snaps[Math.max(0, n - 2)];
     if (!state.snaps.includes(state.b)) state.b = state.snaps[n - 1];
-    if (!state.statuses.includes(state.status)) {
+    if (state.stSel) state.stSel = new Set([...state.stSel].filter(x => state.statuses.includes(x)));
+    if (!state.stSel || !state.stSel.size) {
       const inA = {}; recs.forEach(r => { if (r.snap === state.a) inA[r.status] = (inA[r.status] || 0) + 1; });
-      state.status = Object.keys(inA).sort((x, y) => inA[y] - inA[x])[0] || state.statuses[0];
+      state.stSel = new Set([Object.keys(inA).sort((x, y) => inA[y] - inA[x])[0] || state.statuses[0]]);
     }
     if (!state.buSel) state.buSel = new Set(state.bus);
     else {
@@ -402,14 +390,14 @@
     const opts = (sel, list, cur) => { sel.innerHTML = list.map(v => `<option${v === cur ? " selected" : ""}>${escapeHtml(v)}</option>`).join(""); };
     opts($("snapA"), state.snaps, state.a);
     opts($("snapB"), state.snaps, state.b);
-    opts($("status"), state.statuses, state.status);
-    renderBuList();
+    MS.bu.render(); MS.st.render();
   }
 
   // ---------- comparison ----------
   // Categories, in bridge order.
   function compare() {
-    const { a, b, status: S, buSel } = state;
+    const { a, b, stSel, buSel } = state;
+    const inSt = r => stSel.has(r.status);
     const A = new Map(), B = new Map();
     for (const r of state.rows) {
       if (r.snap === a) A.set(r.id, r);
@@ -417,24 +405,25 @@
     }
     const inBU = r => buSel.has(r.bu);
     const claims = []; // {id, bu, a, b, cat, startVal, endVal}
-    const startSet = [...A.values()].filter(r => r.status === S && inBU(r));
+    const startSet = [...A.values()].filter(r => inSt(r) && inBU(r));
     const startIds = new Set(startSet.map(r => r.id));
 
     for (const ra of startSet) {
       const rb = B.get(ra.id);
       let cat;
       if (!rb) cat = "dropped";
-      else if (rb.status !== S) cat = "exit:" + rb.status;
+      else if (!inSt(rb)) cat = "exit:" + rb.status;
       else if (!inBU(rb)) cat = "buout";
+      else if (rb.status !== ra.status) cat = "shift:" + ra.status + " → " + rb.status;
       else cat = rb.bal < ra.bal ? "remain-down" : rb.bal > ra.bal ? "remain-up" : "remain-flat";
       claims.push({ id: ra.id, bu: ra.bu, ra, rb, cat });
     }
     for (const rb of B.values()) {
-      if (rb.status !== S || !inBU(rb) || startIds.has(rb.id)) continue;
+      if (!inSt(rb) || !inBU(rb) || startIds.has(rb.id)) continue;
       const ra = A.get(rb.id);
       let cat;
       if (!ra) cat = "new";
-      else if (ra.status !== S) cat = "enter:" + ra.status;
+      else if (!inSt(ra)) cat = "enter:" + ra.status;
       else cat = "buin"; // was in status S but outside the BU filter
       claims.push({ id: rb.id, bu: rb.bu, ra, rb, cat });
     }
@@ -446,15 +435,23 @@
   function catLabel(cat) {
     if (cat.startsWith("exit:")) return "Moved to " + cat.slice(5);
     if (cat.startsWith("enter:")) return "Came from " + cat.slice(6);
-    return ({ dropped: "Not in end snapshot", buout: "Moved to unselected BU", "remain-down": "Still " + state.status + ", balance ↓",
-      "remain-up": "Still " + state.status + ", balance ↑", "remain-flat": "Still " + state.status + ", unchanged",
+    if (cat.startsWith("shift:")) return cat.slice(6);
+    return ({ dropped: "Not in end snapshot", buout: "Moved to unselected BU", "remain-down": "Still " + stText() + ", balance ↓",
+      "remain-up": "Still " + stText() + ", balance ↑", "remain-flat": "Still " + stText() + ", unchanged",
       new: "New claims", buin: "Moved in from unselected BU" })[cat] || cat;
+  }
+
+  function stText() {
+    const l = [...state.stSel];
+    if (!l.length) return "no status";
+    if (l.length === state.statuses.length && l.length > 1) return "all statuses";
+    return l.length <= 3 ? l.join(" + ") : l.length + " statuses";
   }
 
   // Contribution of one claim to the bridge (for the selected metric).
   function contrib(c, m) {
     const sa = val(c.ra, m), sb = val(c.rb, m);
-    if (c.cat.startsWith("remain")) return sb - sa;
+    if (isRemain(c.cat)) return sb - sa;
     if (c.cat.startsWith("exit:") || c.cat === "dropped" || c.cat === "buout") return -sa;
     return sb; // new / enter / buin
   }
@@ -469,12 +466,13 @@
       groups.set(c.cat, g);
     }
     const order = cat => cat.startsWith("exit:") ? 0 : cat === "dropped" ? 1 : cat === "buout" ? 2 :
-      cat === "remain-down" ? 3 : cat === "remain-up" ? 4 : cat.startsWith("enter:") ? 5 : cat === "buin" ? 6 : 7;
+      cat.startsWith("shift:") ? 2.5 : cat === "remain-down" ? 3 : cat === "remain-up" ? 4 : cat.startsWith("enter:") ? 5 : cat === "buin" ? 6 : 7;
     const steps = [...groups.values()].filter(g => g.value !== 0)
       .sort((x, y) => order(x.cat) - order(y.cat) || Math.abs(y.value) - Math.abs(x.value));
     const end = start + steps.reduce((t, g) => t + g.value, 0);
     return { start, end, steps };
   }
+  const isRemain = cat => cat.startsWith("remain") || cat.startsWith("shift:");
   const isAdd = cat => cat === "new" || cat === "buin" || cat.startsWith("enter:");
 
   // ---------- render ----------
@@ -491,7 +489,7 @@
     saveHash();
     const claims = compare();
     lastClaims = claims;
-    $("subtitle").textContent = `“${state.status}” in snapshot ${state.a} → snapshot ${state.b} · ${state.buSel.size === state.bus.length ? "all BUs" : (state.buSel.size ? "BU " + [...state.buSel].join(", ") : "no BU selected")}`;
+    $("subtitle").textContent = `“${stText()}” in snapshot ${state.a} → snapshot ${state.b} · ${state.buSel.size === state.bus.length ? "all BUs" : (state.buSel.size ? "BU " + [...state.buSel].join(", ") : "no BU selected")}`;
 
     // hero: one ticker row per measure
     $("hero").innerHTML = MEASURES.map(([m, title, unit]) => {
@@ -502,7 +500,7 @@
       const upNote = m === "count" ? "claims that arrived" : "new + entered + increases";
       return `<div class="hero">
         <div class="card headline">
-          <div class="k">${escapeHtml(state.status)} · ${title}</div>
+          <div class="k">${escapeHtml(stText())} · ${title}</div>
           <div class="v">${fmt(br.end, m)} <span class="delta ${dirCls(d)}">${arrow(d)} ${signed(d, m)} (${pct(br.start, br.end)})</span></div>
         </div>
         <div class="card"><div class="k">Start · snap ${escapeHtml(state.a)}</div><div class="v">${fmt(br.start, m)}</div><div class="s">${unit}</div></div>
@@ -515,7 +513,6 @@
     renderWaterfall($("wfCount"), bridge(claims, "count"), "count");
     renderFlow(claims);
     renderBU(claims);
-    renderTape(claims);
     renderDetail();
   }
 
@@ -607,7 +604,7 @@
   function buStats(claims, m) {
     const per = new Map();
     for (const c of claims) {
-      const st = c.ra && !isAdd(c.cat) ? c.ra.bu : null, en = c.rb && (c.cat.startsWith("remain") || isAdd(c.cat)) ? c.rb.bu : null;
+      const st = c.ra && !isAdd(c.cat) ? c.ra.bu : null, en = c.rb && (isRemain(c.cat) || isAdd(c.cat)) ? c.rb.bu : null;
       if (st) { const p = per.get(st) || { s: 0, e: 0 }; p.s += val(c.ra, m); per.set(st, p); }
       if (en) { const p = per.get(en) || { s: 0, e: 0 }; p.e += val(c.rb, m); per.set(en, p); }
     }
@@ -624,17 +621,6 @@
         : `<tr><td colspan="7" class="muted">No claims match.</td></tr>`) + `</tbody>`;
   }
 
-  function renderTape(claims) {
-    const bS = bridge(claims, "sum"), bC = bridge(claims, "count");
-    const cnt = new Map(buStats(claims, "count"));
-    const items = [["ALL", { s: bS.start, e: bS.end }, { s: bC.start, e: bC.end }], ...buStats(claims, "sum").map(([bu, p]) => [bu, p, cnt.get(bu) || { s: 0, e: 0 }])];
-    const part = (p, m, suffix) => { const d = p.e - p.s;
-      return `<span class="val">${fmt(p.e, m)}${suffix}</span><span class="${dirCls(d)}">${arrow(d)} ${signed(d, m)}${m === "sum" ? ` (${pct(p.s, p.e)})` : ""}</span>`; };
-    const html = items.map(([sym, ps, pc]) =>
-      `<span class="tick"><span class="sym">${escapeHtml(String(sym).toUpperCase())}</span>${part(ps, "sum", "")}<span class="sepdot">·</span>${part(pc, "count", " clm")}</span>`).join("");
-    $("tapeTrack").innerHTML = html.repeat(Math.max(2, 2 * Math.ceil(6 / items.length)));
-  }
-
   function setCat(cat) { state.cat = cat; render(); $("detailTitle").scrollIntoView({ behavior: "smooth", block: "nearest" }); }
 
   function renderDetail() {
@@ -644,7 +630,7 @@
       .map(([v, l]) => `<option value="${escapeHtml(v)}"${v === state.cat ? " selected" : ""}>${escapeHtml(l)}</option>`).join("");
     let rows = lastClaims.filter(c => state.cat === "all" ? true
       : state.cat === "start" ? !isAdd(c.cat)
-      : state.cat === "end" ? (c.cat.startsWith("remain") || isAdd(c.cat))
+      : state.cat === "end" ? (isRemain(c.cat) || isAdd(c.cat))
       : c.cat === state.cat);
     const cols = [
       ["id", "ClaimID", c => c.id, false], ["bu", "BU", c => c.bu, false],
@@ -684,39 +670,51 @@
   // ---------- events ----------
   $("snapA").addEventListener("change", e => { state.a = e.target.value; render(); });
   $("snapB").addEventListener("change", e => { state.b = e.target.value; render(); });
-  $("status").addEventListener("change", e => { state.status = e.target.value; state.cat = "all"; render(); });
-  // BU multi-select dropdown
-  function buLabel() {
-    const n = state.buSel.size, t = state.bus.length;
-    if (n === t) return `All BUs (${t})`;
-    if (n === 0) return "No BU selected";
-    if (n <= 3) return [...state.buSel].sort((x, y) => x.localeCompare(y, undefined, { numeric: true })).join(", ");
-    return `${n} of ${t} BUs`;
+  // ---------- multi-select dropdowns (BU, Status) ----------
+  const sortNat = l => l.slice().sort((x, y) => x.localeCompare(y, undefined, { numeric: true }));
+  function multiSelect(key, cfg) {
+    const el = k => $(key + k);
+    const q = () => el("Search").value.trim().toLowerCase();
+    const label = () => {
+      const sel = cfg.sel(), all = cfg.items(), n = sel.size;
+      if (n === all.length && n > 0) return `All ${cfg.plural} (${n})`;
+      if (n === 0) return `No ${cfg.noun} selected`;
+      if (n <= 3) return sortNat([...sel]).join(", ");
+      return `${n} of ${all.length} ${cfg.plural}`;
+    };
+    const api = {
+      render() {
+        const counts = cfg.counts(), sel = cfg.sel();
+        const list = cfg.items().filter(v => v.toLowerCase().includes(q()));
+        el("List").innerHTML = list.length ? list.map(v => `<label><input type="checkbox" value="${escapeHtml(v)}"${sel.has(v) ? " checked" : ""}>${escapeHtml(v)}<span class="count" title="Claims in the start snapshot">${counts[v] || 0}</span></label>`).join("")
+          : `<div class="ms-empty">No match</div>`;
+        el("BtnText").textContent = label();
+      },
+      open(o) {
+        el("Panel").hidden = !o; el("Btn").setAttribute("aria-expanded", o);
+        if (o) { el("Search").value = ""; api.render(); el("Search").focus(); }
+      },
+      isOpen: () => !el("Panel").hidden,
+      contains: t => el("Ms").contains(t),
+      focus: () => el("Btn").focus(),
+    };
+    const changed = () => { state.cat = "all"; api.render(); render(); };
+    el("Btn").addEventListener("click", () => { const o = !api.isOpen(); Object.values(MS).forEach(m => m.open(false)); api.open(o); });
+    el("Search").addEventListener("input", api.render);
+    el("List").addEventListener("change", e => { const s = cfg.sel(); if (e.target.checked) s.add(e.target.value); else s.delete(e.target.value); changed(); });
+    el("All").addEventListener("click", () => { cfg.items().filter(v => v.toLowerCase().includes(q())).forEach(v => cfg.sel().add(v)); changed(); });
+    el("None").addEventListener("click", () => { cfg.items().filter(v => v.toLowerCase().includes(q())).forEach(v => cfg.sel().delete(v)); changed(); });
+    return api;
   }
-  function renderBuList() {
-    const q = $("buSearch").value.trim().toLowerCase();
-    const counts = {};
-    state.rows.forEach(r => { if (r.snap === state.a && r.status === state.status) counts[r.bu] = (counts[r.bu] || 0) + 1; });
-    const list = state.bus.filter(b => b.toLowerCase().includes(q));
-    $("buList").innerHTML = list.length ? list.map(b => `<label><input type="checkbox" value="${escapeHtml(b)}"${state.buSel.has(b) ? " checked" : ""}>${escapeHtml(b)}<span class="count" title="Claims in start set">${counts[b] || 0}</span></label>`).join("")
-      : `<div class="ms-empty">No matching BU</div>`;
-    $("buBtnText").textContent = buLabel();
-  }
-  function openBu(open) {
-    $("buPanel").hidden = !open; $("buBtn").setAttribute("aria-expanded", open);
-    if (open) { $("buSearch").value = ""; renderBuList(); $("buSearch").focus(); }
-  }
-  $("buBtn").addEventListener("click", () => openBu($("buPanel").hidden));
-  $("buSearch").addEventListener("input", renderBuList);
-  $("buList").addEventListener("change", e => { if (e.target.checked) state.buSel.add(e.target.value); else state.buSel.delete(e.target.value); $("buBtnText").textContent = buLabel(); render(); });
-  $("buAll").addEventListener("click", () => {
-    const q = $("buSearch").value.trim().toLowerCase();
-    state.bus.filter(b => b.toLowerCase().includes(q)).forEach(b => state.buSel.add(b)); renderBuList(); render(); });
-  $("buNone").addEventListener("click", () => {
-    const q = $("buSearch").value.trim().toLowerCase();
-    state.bus.filter(b => b.toLowerCase().includes(q)).forEach(b => state.buSel.delete(b)); renderBuList(); render(); });
-  document.addEventListener("click", e => { if (!$("buMs").contains(e.target)) openBu(false); });
-  document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("buPanel").hidden) { openBu(false); $("buBtn").focus(); } });
+  const countIn = (pred, keyFn) => { const c = {}; state.rows.forEach(r => { if (r.snap === state.a && pred(r)) c[keyFn(r)] = (c[keyFn(r)] || 0) + 1; }); return c; };
+  const MS = {
+    bu: multiSelect("bu", { noun: "BU", plural: "BUs", items: () => state.bus, sel: () => state.buSel,
+      counts: () => countIn(r => state.stSel.has(r.status), r => r.bu) }),
+    st: multiSelect("st", { noun: "status", plural: "statuses", items: () => state.statuses, sel: () => state.stSel,
+      counts: () => countIn(r => state.buSel.has(r.bu), r => r.status) }),
+  };
+  document.addEventListener("click", e => { Object.values(MS).forEach(m => { if (m.isOpen() && !m.contains(e.target)) m.open(false); }); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") Object.values(MS).forEach(m => { if (m.isOpen()) { m.open(false); m.focus(); } }); });
   $("catFilter").addEventListener("change", e => { state.cat = e.target.value; render(); });
   $("refreshBtn").addEventListener("click", () => load(false));
   $("csvBtn").addEventListener("click", () => {
@@ -725,7 +723,7 @@
     const csv = [cols.map(c => esc(c[1])).join(","), ...rows.map(r => cols.map(c => esc(c[2](r))).join(","))].join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
-    a.download = `snapshot_${state.a}_to_${state.b}_${state.status}.csv`; a.click();
+    a.download = `snapshot_${state.a}_to_${state.b}_${[...state.stSel].join("+")}.csv`; a.click();
   });
   let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => state.rows.length && render(), 150); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) load(false); });
