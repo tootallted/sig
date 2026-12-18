@@ -215,7 +215,7 @@
     <div class="assign-grid">
       <div>
         <h2>Assign work · <span id="asgSnap"></span></h2>
-        <p class="hint" style="margin:0">Pick a person, then assign every claim from the <b>start snapshot</b> that is in the current filters and claim list below. Assigning again overwrites the earlier owner.</p>
+        <p class="hint" style="margin:0">Pick a person, then assign every claim from the <b>start snapshot</b> that is in the current filters and claim list below. Assigning again overwrites the earlier owner. Names come from the sheet's <b>People</b> tab; assignments are saved to its <b>Assignments</b> tab.</p>
         <div class="people" id="people" role="group" aria-label="Person to assign"></div>
         <div class="assign-actions">
           <button id="assignBtn" class="primary">Assign</button>
@@ -223,6 +223,8 @@
           <button id="clearAllBtn" class="danger">Clear all assignments</button>
         </div>
         <div class="scope" id="asgScope"></div>
+        <div class="scope" id="asgSetup"></div>
+        <div class="scope" id="asgSync"></div>
       </div>
       <div>
         <div class="toolbar" style="margin-bottom:4px">
@@ -299,17 +301,25 @@
   const SHEET_ID = qs.get("sheet") || "1-gvnHfAGPvcsAm3BITYs_zkXR2Bdarz-woSbiTB6Pqs";
   const GID = qs.get("gid") || "0";
   const REFRESH_MS = 60000;
-  // People who can be assigned work (edit this list to change it).
-  const PEOPLE = ["Pratik", "Pam", "Poonam", "Ramesh", "Phoby"];
+  // People come from the sheet's "People" tab; assignments live in its "Assignments" tab.
+  // Changes are written through the Apps Script web app (see apps-script/Code.gs in the repo).
+  const PEOPLE_TAB = "People", ASSIGN_TAB = "Assignments";
+  const SCRIPT_URL = qs.get("api") || "";
+  let PEOPLE = [];
   const PEOPLE_COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
-  const personColor = n => PEOPLE_COLORS[PEOPLE.indexOf(n) % PEOPLE_COLORS.length] || "#999";
-  const STORE_KEY = "sig.assignments.v1";
+  const personColor = n => { const i = allPeople().indexOf(n); return i < 0 ? "#999" : PEOPLE_COLORS[i % PEOPLE_COLORS.length]; };
+  // Everyone on the People tab, plus anyone still holding assignments after being removed from it.
+  function allPeople() {
+    const extra = new Set();
+    Object.values(state.asg || {}).forEach(m => Object.values(m).forEach(n => { if (!PEOPLE.includes(n)) extra.add(n); }));
+    return PEOPLE.concat([...extra].sort());
+  }
   document.getElementById("srcLink").href = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/edit#gid=${GID}`;
 
 
   // ---------- state ----------
   const state = { rows: [], snaps: [], statuses: [], bus: [],
-    a: null, b: null, stSel: null, buSel: null, cat: "all", who: "all", person: null, sortKey: null, sortDir: 1, live: false, sig: "" };
+    a: null, b: null, stSel: null, buSel: null, cat: "all", who: "all", person: null, asg: {}, peopleOk: false, asgOk: false, saving: 0, sortKey: null, sortDir: 1, live: false, sig: "" };
   const $ = id => document.getElementById(id);
 
   // restore from URL hash
@@ -362,9 +372,10 @@
     })).filter(r => r.id && r.snap);
   }
 
-  async function fetchSheet() {
+  async function fetchSheet(tab) {
     // gviz CSV endpoint: works for sheets shared "Anyone with the link can view" (or published).
-    const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&gid=${GID}&_=${Date.now()}`;
+    const which = tab ? "sheet=" + encodeURIComponent(tab) : "gid=" + GID;
+    const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&${which}&_=${Date.now()}`;
     const res = await fetch(url, { cache: "no-store" });
     if (!res.ok) throw new Error("HTTP " + res.status);
     const text = await res.text();
@@ -372,10 +383,31 @@
     return text;
   }
 
+  const norm = h => h.trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+  // Returns null when the tab is missing (gviz then serves another tab, which won't have the right headers).
+  function parsePeople(text) {
+    const t = parseCSV(text); if (!t.length) return null;
+    const i = t[0].map(norm).indexOf("name"); if (i < 0) return null;
+    return [...new Set(t.slice(1).map(r => (r[i] || "").trim()).filter(Boolean))];
+  }
+  function parseAssignments(text) {
+    const t = parseCSV(text); if (!t.length) return null;
+    const h = t[0].map(norm), iS = h.indexOf("snapshot"), iI = h.indexOf("claimid"), iP = h.indexOf("assignedto");
+    if (iS < 0 || iI < 0 || iP < 0 || h.includes("status") && !h.includes("assignedat")) return null;
+    const out = {};
+    t.slice(1).forEach(r => { const sn = (r[iS] || "").trim(), id = (r[iI] || "").trim(), pp = (r[iP] || "").trim();
+      if (sn && id && pp) (out[sn] ||= {})[id] = pp; });
+    return out;
+  }
+  function asgFromApi(list) { const out = {}; list.forEach(a => { (out[a.snapshot] ||= {})[a.id] = a.person; }); return out; }
+
   async function load(initial) {
     let text, live = true, err = null;
-    try { text = await fetchSheet(); }
-    catch (e) { err = e; live = false; }
+    const [main, ppl, asg] = await Promise.allSettled([fetchSheet(), fetchSheet(PEOPLE_TAB), fetchSheet(ASSIGN_TAB)]);
+    if (main.status === "fulfilled") text = main.value; else { err = main.reason; live = false; }
+    let extraSig = "";
+    if (ppl.status === "fulfilled") { const l = parsePeople(ppl.value); state.peopleOk = !!l; PEOPLE = l || []; extraSig += ppl.value; }
+    if (asg.status === "fulfilled" && !state.saving) { const m = parseAssignments(asg.value); state.asgOk = !!m; state.asg = m || {}; extraSig += asg.value; }
     if (!live) {
       if (state.rows.length) { setLive(false, "Refresh failed · showing data from " + state.loadedAt); return; }
       showBanner(`<b>Couldn't load the Google Sheet</b> (${escapeHtml(err.message)}). Check that it is shared as <b>Anyone with the link · Viewer</b>, then press Refresh.`);
@@ -389,11 +421,12 @@
     $("banner").classList.remove("show");
     state.loadedAt = new Date().toLocaleTimeString();
 
-    const sig = text.length + ":" + hash(text);
+    const sig = text.length + ":" + hash(text) + ":" + hash(extraSig);
     const changed = sig !== state.sig;
     state.sig = sig;
     setLive(true, "Live · updated " + state.loadedAt);
-    if (changed || initial) ingest(recs);
+    if (initial || state.sig0 !== hash(text)) { state.sig0 = hash(text); ingest(recs); }
+    else if (changed) render();
   }
 
   function hash(s) { let x = 0; for (let i = 0; i < s.length; i++) x = (x * 31 + s.charCodeAt(i)) | 0; return x; }
@@ -693,7 +726,7 @@
     if (state.cat !== "all" && !["start", "end"].includes(state.cat) && !cats.includes(state.cat)) state.cat = "all";
     $("catFilter").innerHTML = [["all", "All movements"], ["start", "Start set"], ["end", "End set"], ...cats.map(c => [c, catLabel(c)])]
       .map(([v, l]) => `<option value="${escapeHtml(v)}"${v === state.cat ? " selected" : ""}>${escapeHtml(l)}</option>`).join("");
-    $("whoFilter").innerHTML = [["all", "All assignees"], ["_none", "Unassigned"], ...PEOPLE.map(n => [n, n])]
+    $("whoFilter").innerHTML = [["all", "All assignees"], ["_none", "Unassigned"], ...allPeople().map(n => [n, n])]
       .map(([v, l]) => `<option value="${escapeHtml(v)}"${v === state.who ? " selected" : ""}>${escapeHtml(l)}</option>`).join("");
     let rows = visibleRows();
     const cols = [
@@ -711,7 +744,7 @@
     $("detailTable").innerHTML = `<thead><tr>${cols.map(c => `<th data-k="${c[0]}" class="${c[3] ? "n" : ""}">${escapeHtml(c[1])}${state.sortKey === c[0] ? (state.sortDir > 0 ? " ↑" : " ↓") : ""}</th>`).join("")}</tr></thead><tbody>` +
       (rows.length ? rows.map(c => `<tr>${cols.map(col => { const v = col[2](c);
         if (col[0] === "as") return v === null ? `<td class="muted">—</td>`
-          : `<td><select class="asg" data-id="${escapeHtml(c.id)}" aria-label="Assign claim ${escapeHtml(c.id)}"><option value="">—</option>${PEOPLE.map(n => `<option${n === v ? " selected" : ""}>${escapeHtml(n)}</option>`).join("")}</select></td>`;
+          : `<td><select class="asg"${SCRIPT_URL ? "" : " disabled"} data-id="${escapeHtml(c.id)}" aria-label="Assign claim ${escapeHtml(c.id)}"><option value="">—</option>${[...new Set(PEOPLE.concat(v ? [v] : []))].map(n => `<option${n === v ? " selected" : ""}>${escapeHtml(n)}</option>`).join("")}</select></td>`;
         if (col[0] === "im" || col[0] === "ic") return `<td class="n" style="color:var(--${v < 0 ? "down-text" : v > 0 ? "up-text" : "text-secondary"})">${signed(v, col[0] === "ic" ? "count" : "sum")}</td>`;
         return `<td class="${col[3] ? "n" : ""}">${v === null ? "—" : escapeHtml(col[3] ? fmt(v, "sum") : v)}</td>`; }).join("")}</tr>`).join("")
         : `<tr><td colspan="${cols.length}" class="muted">No claims.</td></tr>`) + `</tbody>`;
@@ -720,20 +753,40 @@
       renderDetail();
     }));
     $("detailTable").querySelectorAll("select.asg").forEach(sel => sel.addEventListener("change", () => {
-      const m = snapAsg(); if (sel.value) m[sel.dataset.id] = sel.value; else delete m[sel.dataset.id];
-      saveStore(); render(); toast(sel.value ? `Claim ${sel.dataset.id} → ${sel.value}` : `Claim ${sel.dataset.id} unassigned`);
+      const id = sel.dataset.id, who = sel.value, snap = state.a, c = lastClaims.find(x => x.id === id);
+      saveChange(who ? { action: "assign", snapshot: snap, person: who, items: [{ id, bu: c.ra.bu, status: c.ra.status, balance: c.ra.bal }] }
+                     : { action: "unassign", snapshot: snap, ids: [id] },
+        () => { const m = snapAsg(snap); if (who) m[id] = who; else delete m[id]; },
+        who ? `Claim ${id} → ${who}` : `Claim ${id} unassigned`);
     }));
     $("detailTable")._rows = rows; $("detailTable")._cols = cols;
   }
 
   // ---------- assignments (saved in this browser) ----------
   // Shape: { [sheetId]: { [snapshot]: { [claimId]: person } } }
-  function loadStore() { try { return JSON.parse(localStorage.getItem(STORE_KEY)) || {}; } catch { return {}; } }
-  let store = loadStore();
-  function saveStore() { localStorage.setItem(STORE_KEY, JSON.stringify(store)); }
-  function snapAsg(snap = state.a) { const s = (store[SHEET_ID] ||= {}); return (s[snap] ||= {}); }
+  function snapAsg(snap = state.a) { return (state.asg[snap] ||= {}); }
+  const totalAsg = () => Object.values(state.asg).reduce((n, m) => n + Object.keys(m).length, 0);
+
+  // Apply a change locally right away, then save it to the sheet through the Apps Script web app.
+  async function saveChange(body, applyLocal, okMsg) {
+    if (!SCRIPT_URL) { toast("Assigning isn't connected to the sheet yet"); return; }
+    applyLocal(); state.saving++; render(); setSync("Saving to sheet…");
+    try {
+      const res = await fetch(SCRIPT_URL, { method: "POST", body: JSON.stringify(body) }); // text/plain → no CORS preflight
+      const j = await res.json();
+      if (!j.ok) throw new Error(j.error || "save failed");
+      state.saving--;
+      if (!state.saving) state.asg = asgFromApi(j.assignments);
+      setSync("Saved to sheet · " + new Date().toLocaleTimeString()); toast(okMsg);
+    } catch (e) {
+      state.saving--;
+      setSync("Couldn't save: " + e.message, true); toast("Couldn't save to the sheet – reloading");
+      await load(false);
+    }
+    render();
+  }
+  function setSync(msg, bad) { const el = $("asgSync"); el.textContent = msg; el.classList.toggle("warnline", !!bad); }
   const ownerOf = c => c.ra && !isAdd(c.cat) ? (snapAsg()[c.id] || "") : null; // null = not in start snapshot
-  addEventListener("storage", e => { if (e.key === STORE_KEY) { store = loadStore(); render(); } });
 
   function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2200); }
 
@@ -743,7 +796,8 @@
   function renderAssign() {
     $("asgSnap").textContent = "snapshot " + state.a;
     $("wlSnap").textContent = "snapshot " + state.a;
-    $("people").innerHTML = PEOPLE.map(n => `<button class="person" data-p="${escapeHtml(n)}" aria-pressed="${state.person === n}"><span class="pdot" style="background:${personColor(n)}"></span>${escapeHtml(n)}</button>`).join("");
+    $("people").innerHTML = PEOPLE.length ? PEOPLE.map(n => `<button class="person" data-p="${escapeHtml(n)}" aria-pressed="${state.person === n}"><span class="pdot" style="background:${personColor(n)}"></span>${escapeHtml(n)}</button>`).join("") : `<span class="muted">No people loaded.</span>`;
+    if (state.person && !PEOPLE.includes(state.person)) state.person = null;
     const t = targetClaims(), asg = snapAsg();
     const p = state.person;
     $("assignBtn").disabled = !p || !t.length;
@@ -751,8 +805,13 @@
     const owned = t.filter(c => asg[c.id]);
     $("unassignBtn").disabled = !owned.length;
     $("unassignBtn").textContent = `Unassign these (${owned.length})`;
-    const total = Object.values(store[SHEET_ID] || {}).reduce((n, m) => n + Object.keys(m).length, 0);
-    $("clearAllBtn").disabled = !total;
+    const canWrite = !!SCRIPT_URL;
+    if (!canWrite) { $("assignBtn").disabled = true; $("unassignBtn").disabled = true; }
+    $("clearAllBtn").disabled = !canWrite || !totalAsg();
+    let setup = "";
+    if (!state.peopleOk) setup += `<div class="warnline">No <b>${PEOPLE_TAB}</b> tab found in the sheet (column header “Name”).</div>`;
+    if (!canWrite) setup += `<div class="warnline">Assigning is off until the sheet's Apps Script web app is connected.</div>`;
+    $("asgSetup").innerHTML = setup;
 
     const scope = [`<b>${t.length}</b> start-snapshot claim${t.length === 1 ? "" : "s"} in view`,
       `status: ${escapeHtml(stText())}`, `BU: ${escapeHtml(state.buSel.size === state.bus.length ? "all" : [...state.buSel].join(", ") || "none")}`];
@@ -768,7 +827,7 @@
 
     // workload: every assignment in this snapshot (independent of the filters)
     const A = new Map(state.rows.filter(r => r.snap === state.a).map(r => [r.id, r]));
-    const per = Object.fromEntries(PEOPLE.map(n => [n, { n: 0, bal: 0 }]));
+    const per = Object.fromEntries(allPeople().map(n => [n, { n: 0, bal: 0 }]));
     for (const [id, who] of Object.entries(asg)) {
       const r = A.get(id); if (!r) continue;
       (per[who] ||= { n: 0, bal: 0 }); per[who].n++; per[who].bal += r.bal;
@@ -852,17 +911,22 @@
   $("people").addEventListener("click", e => { const b = e.target.closest(".person"); if (!b) return; state.person = state.person === b.dataset.p ? null : b.dataset.p; renderAssign(); });
   $("assignBtn").addEventListener("click", () => {
     const p = state.person, t = targetClaims(); if (!p || !t.length) return;
-    const m = snapAsg(); t.forEach(c => m[c.id] = p); saveStore(); render();
-    toast(`Assigned ${t.length} claim${t.length === 1 ? "" : "s"} to ${p}`);
+    const snap = state.a;
+    saveChange({ action: "assign", snapshot: snap, person: p, items: t.map(c => ({ id: c.id, bu: c.ra.bu, status: c.ra.status, balance: c.ra.bal })) },
+      () => { const m = snapAsg(snap); t.forEach(c => m[c.id] = p); },
+      `Assigned ${t.length} claim${t.length === 1 ? "" : "s"} to ${p}`);
   });
   $("unassignBtn").addEventListener("click", () => {
-    const m = snapAsg(), t = targetClaims().filter(c => m[c.id]); t.forEach(c => delete m[c.id]); saveStore(); render();
-    toast(`Unassigned ${t.length} claim${t.length === 1 ? "" : "s"}`);
+    const snap = state.a, m = snapAsg(), t = targetClaims().filter(c => m[c.id]); if (!t.length) return;
+    saveChange({ action: "unassign", snapshot: snap, ids: t.map(c => c.id) },
+      () => { const mm = snapAsg(snap); t.forEach(c => delete mm[c.id]); },
+      `Unassigned ${t.length} claim${t.length === 1 ? "" : "s"}`);
   });
   $("clearAllBtn").addEventListener("click", () => {
-    const total = Object.values(store[SHEET_ID] || {}).reduce((n, m) => n + Object.keys(m).length, 0);
-    if (!total || !confirm(`Remove all ${total} assignment${total === 1 ? "" : "s"} for every person and snapshot?`)) return;
-    delete store[SHEET_ID]; saveStore(); state.who = "all"; render(); toast("All assignments cleared");
+    const total = totalAsg();
+    if (!total || !confirm(`Remove all ${total} assignment${total === 1 ? "" : "s"} for every person and snapshot? This clears the Assignments tab in the sheet.`)) return;
+    state.who = "all";
+    saveChange({ action: "clearAll" }, () => { state.asg = {}; }, "All assignments cleared");
   });
   $("asgCsvBtn").addEventListener("click", () => {
     const A = new Map(state.rows.filter(r => r.snap === state.a).map(r => [r.id, r]));
